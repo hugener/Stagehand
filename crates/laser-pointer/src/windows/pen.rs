@@ -176,7 +176,7 @@ impl Device {
         let y = value(USAGE_GENERIC_Y)?;
 
         // The tip switch tells contact from hover. A pen without one simply never reads
-        // as touching, which only matters when hovering is not enough to draw.
+        // as touching, and so never draws.
         let mut usages = [0u16; 16];
         let mut count = usages.len() as u32;
         // SAFETY: `usages` has room for `count` entries, and the description belongs to

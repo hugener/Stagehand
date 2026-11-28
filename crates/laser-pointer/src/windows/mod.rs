@@ -5,5 +5,6 @@ mod graphics;
 mod overlay;
 mod pen;
 mod plugin;
+mod privilege;
 
 pub use plugin::LaserPointer;

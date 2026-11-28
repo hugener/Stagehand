@@ -33,7 +33,6 @@ export struct LaserPointerOptions {
     always-on-button: int,
     suppress-activation-button: bool,
     glow-enabled: bool,
-    pen-render-when-close: bool,
     // Without its opacity, which is kept separately.
     color: color,
     opacity-percent: int,
@@ -749,21 +748,6 @@ component LaserPointerPage inherits VerticalLayout {
         checked: root.options.suppress-activation-button;
         toggled(checked) => {
             root.options.suppress-activation-button = checked;
-            root.changed(root.options);
-        }
-    }
-
-    Divider { }
-
-    SectionTitle {
-        text: "Pen";
-    }
-
-    SwitchRow {
-        title: "Draw as soon as the pen is near the screen";
-        checked: root.options.pen-render-when-close;
-        toggled(checked) => {
-            root.options.pen-render-when-close = checked;
             root.changed(root.options);
         }
     }

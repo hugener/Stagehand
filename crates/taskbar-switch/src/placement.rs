@@ -6,6 +6,8 @@
 //! way to move it without signing out.
 
 use std::ffi::c_void;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use windows::Foundation::{IReference, PropertyValue};
 use windows::Win32::System::WinRT::RoActivateInstance;
@@ -99,30 +101,72 @@ pub fn is_available() -> bool {
         .is_ok()
 }
 
-/// The edge the primary taskbar is docked on, or `None` when Windows does not say.
-///
-/// Must be called on a thread that has initialised the Windows Runtime.
-pub fn current() -> Option<TaskbarEdge> {
-    current_from_setting()
-        .ok()
-        .flatten()
-        .or_else(current_from_app_bar)
-}
-
 /// Docks the taskbar on `edge`. Returns whether it had to be moved.
 ///
 /// Must be called on a thread that has initialised the Windows Runtime.
 ///
-/// The setting can name an edge the shell has not moved the taskbar to, as when it was
-/// written while Windows was still signing in. With `insist`, the setting is written
-/// again when the taskbar itself says it is somewhere else.
-pub fn apply(edge: TaskbarEdge, insist: bool) -> Result<bool> {
-    let elsewhere = || current_from_app_bar().is_some_and(|actual| actual != edge);
-    if current() == Some(edge) && !(insist && elsewhere()) {
-        return Ok(false);
+/// The setting and the taskbar do not always agree. The copy of Stagehand from the
+/// Microsoft Store has its registry writes kept to itself by Windows, so the taskbar
+/// moves when the setting is written but Windows does not remember it: after the next
+/// sign-in the taskbar is back where it was, while the setting, as this program sees
+/// it, still names the edge it was moved to. So the taskbar itself is asked as well.
+pub fn apply(edge: TaskbarEdge) -> Result<bool> {
+    let named = current_from_setting().ok().flatten();
+    let actual = current_from_app_bar();
+    let mut last_write = LAST_WRITE.lock().unwrap_or_else(PoisonError::into_inner);
+    let on_its_way = last_write.is_some_and(|(to, at)| to == edge && at.elapsed() < SETTLE_TIME);
+    match step(edge, named, actual, on_its_way) {
+        Step::Nothing => return Ok(false),
+        Step::Write => set_through_setting(edge)?,
+        Step::WriteAfter(first) => {
+            set_through_setting(first)?;
+            set_through_setting(edge)?;
+        }
     }
-    set_through_setting(edge)?;
+    *last_write = Some((edge, Instant::now()));
     Ok(true)
+}
+
+/// How long the taskbar is given to get to an edge before it not being there counts
+/// for anything. It reports the edge it left until it has arrived.
+const SETTLE_TIME: Duration = Duration::from_secs(4);
+
+/// The edge that was asked for last, and when.
+static LAST_WRITE: Mutex<Option<(TaskbarEdge, Instant)>> = Mutex::new(None);
+
+/// What it takes to get the taskbar onto an edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    /// It is there already, as far as can be told.
+    Nothing,
+    Write,
+    /// Writing the value the setting already holds does nothing at all, so the setting
+    /// is first given this other edge, which is the one the taskbar is on and so moves
+    /// nothing, and then the one that is wanted.
+    WriteAfter(TaskbarEdge),
+}
+
+/// `named` is the edge the setting holds and `actual` the one the taskbar reports,
+/// each `None` when it could not be read. `on_its_way` says the taskbar was sent to
+/// `edge` a moment ago: asking again then would send it back before it has arrived.
+fn step(
+    edge: TaskbarEdge,
+    named: Option<TaskbarEdge>,
+    actual: Option<TaskbarEdge>,
+    on_its_way: bool,
+) -> Step {
+    match (named, actual) {
+        (Some(named), Some(actual)) if named == edge && actual != edge => {
+            if on_its_way {
+                Step::Nothing
+            } else {
+                Step::WriteAfter(actual)
+            }
+        }
+        (Some(named), _) if named == edge => Step::Nothing,
+        (None, Some(actual)) if actual == edge => Step::Nothing,
+        _ => Step::Write,
+    }
 }
 
 /// Whether the taskbar itself says it is docked on `edge`. It says nothing while the
@@ -200,6 +244,55 @@ mod tests {
         if let Some(from_app_bar) = current_from_app_bar() {
             assert_eq!(from_setting, Some(from_app_bar));
         }
+    }
+
+    #[test]
+    fn the_taskbar_is_left_alone_when_it_is_where_it_should_be() {
+        use TaskbarEdge::{Bottom, Top};
+
+        assert_eq!(step(Top, Some(Top), Some(Top), false), Step::Nothing);
+        // Before the shell is up the taskbar says nothing; the setting is believed.
+        assert_eq!(step(Top, Some(Top), None, false), Step::Nothing);
+        // Without the setting the taskbar's word is enough.
+        assert_eq!(step(Top, None, Some(Top), false), Step::Nothing);
+        assert_eq!(
+            step(Bottom, Some(Bottom), Some(Bottom), false),
+            Step::Nothing
+        );
+    }
+
+    #[test]
+    fn the_setting_is_written_when_it_names_another_edge() {
+        use TaskbarEdge::{Bottom, Left, Top};
+
+        assert_eq!(step(Top, Some(Bottom), Some(Bottom), false), Step::Write);
+        assert_eq!(step(Top, Some(Bottom), None, false), Step::Write);
+        assert_eq!(step(Top, Some(Left), Some(Top), false), Step::Write);
+        assert_eq!(step(Top, None, Some(Bottom), false), Step::Write);
+        assert_eq!(step(Top, None, None, false), Step::Write);
+    }
+
+    #[test]
+    fn a_setting_that_names_the_edge_the_taskbar_is_not_on_is_written_twice() {
+        use TaskbarEdge::{Bottom, Left, Top};
+
+        assert_eq!(
+            step(Top, Some(Top), Some(Bottom), false),
+            Step::WriteAfter(Bottom)
+        );
+        assert_eq!(
+            step(Bottom, Some(Bottom), Some(Left), false),
+            Step::WriteAfter(Left)
+        );
+    }
+
+    #[test]
+    fn a_taskbar_on_its_way_is_not_sent_back() {
+        use TaskbarEdge::{Bottom, Top};
+
+        assert_eq!(step(Top, Some(Top), Some(Bottom), true), Step::Nothing);
+        // Only what was asked for a moment ago is waited for.
+        assert_eq!(step(Top, Some(Bottom), Some(Bottom), true), Step::Write);
     }
 
     /// Writes the edge the taskbar is already on, so nothing moves, but the whole write

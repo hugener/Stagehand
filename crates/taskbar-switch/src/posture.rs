@@ -6,6 +6,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use windows::UI::ViewManagement::{UIViewSettings, UserInteractionMode};
 use windows::Win32::Devices::Display::{
@@ -36,11 +37,11 @@ const WINDOW_CLASS: PCWSTR = w!("StagehandTaskbarSwitchPostureWatcher");
 /// folded keyboard, so the signals are read again on this interval as a safety net.
 const RECHECK_INTERVAL_MS: u32 = 5000;
 
-/// How many rechecks the placement made at start is tried again on, until it is seen
-/// to have worked. Stagehand may start while Windows is still signing in, when the
-/// shell does not yet act on being asked to move the taskbar. A minute covers that
-/// without holding on to the taskbar for long.
-const START_RETRIES: u32 = 12;
+/// How many rechecks a placement is looked at again on, until the taskbar is seen to be
+/// where it was asked to go. Stagehand may start while Windows is still signing in,
+/// when the taskbar is not there to be asked. A minute covers that without holding on
+/// to the taskbar for long.
+const PLACEMENT_RETRIES: u32 = 12;
 
 /// The shell keeps its tablet posture flag here; it is the same bit the taskbar and
 /// the touch keyboard react to.
@@ -65,8 +66,8 @@ impl PostureWatcher {
     /// right now, and then on every change. It runs on the watcher thread, which has
     /// the Windows Runtime initialised.
     ///
-    /// `on_posture` returns whether it is done with what it was told. The call made at
-    /// the start is repeated for a while, as `Trigger::Started`, until it is.
+    /// `on_posture` returns whether it is done with what it was told. Until it is, the
+    /// call is repeated for a while with the same trigger.
     pub fn start(
         on_posture: impl FnMut(Posture, Trigger) -> bool + Send + 'static,
     ) -> io::Result<Self> {
@@ -160,23 +161,36 @@ fn run(
     let messages = handles.len() as u32;
 
     let mut posture = read_and_log(&window, shell_key.as_ref());
-    let mut start_retries = retries_after(on_posture(posture, Trigger::Started), START_RETRIES);
+    let mut retry = Retry::after(
+        on_posture(posture, Trigger::Started),
+        Trigger::Started,
+        PLACEMENT_RETRIES,
+    );
+    let recheck_interval = Duration::from_millis(u64::from(RECHECK_INTERVAL_MS));
+    let mut next_recheck = Instant::now() + recheck_interval;
 
     loop {
+        // The recheck is due at a time of its own and not after this long without
+        // anything happening, or a steady trickle of messages would put it off for as
+        // long as it lasts.
+        let until_recheck = next_recheck.saturating_duration_since(Instant::now());
         // SAFETY: every handle in `handles` is an open event that outlives the loop.
         let result = unsafe {
             MsgWaitForMultipleObjectsEx(
                 Some(&handles),
-                RECHECK_INTERVAL_MS,
+                u32::try_from(until_recheck.as_millis()).unwrap_or(RECHECK_INTERVAL_MS),
                 QS_ALLINPUT,
                 MWMO_INPUTAVAILABLE,
             )
         };
 
         let mut reapply_requested = false;
-        let timed_out = result == WAIT_TIMEOUT;
-        let check = if timed_out {
-            true
+        let recheck_due = Instant::now() >= next_recheck;
+        if recheck_due {
+            next_recheck = Instant::now() + recheck_interval;
+        }
+        let changed = if result == WAIT_TIMEOUT {
+            false
         } else {
             match result.0.wrapping_sub(WAIT_OBJECT_0.0) {
                 STOP => break,
@@ -206,31 +220,54 @@ fn run(
                 }
             }
         };
-        if !check {
+        if !changed && !recheck_due {
             continue;
         }
 
         let reading = read_posture(&window, shell_key.as_ref());
-        if reading.posture != posture {
+        // A new posture or new settings replace whatever was still being repeated.
+        let call = if reading.posture != posture {
             posture = reading.posture;
             reading.log();
-            // What happens from here on replaces what was wanted at the start.
-            start_retries = 0;
-            on_posture(posture, Trigger::PostureChanged);
+            Some((Trigger::PostureChanged, PLACEMENT_RETRIES))
         } else if reapply_requested {
-            start_retries = 0;
-            on_posture(posture, Trigger::SettingsChanged);
-        } else if timed_out && start_retries > 0 {
+            Some((Trigger::SettingsChanged, PLACEMENT_RETRIES))
+        } else if recheck_due {
             // Only on the timer, so a burst of notifications does not use them all up.
-            start_retries = retries_after(on_posture(posture, Trigger::Started), start_retries - 1);
+            retry.take().map(|retry| (retry.trigger, retry.left - 1))
+        } else {
+            None
+        };
+        if let Some((trigger, left)) = call {
+            retry = Retry::after(on_posture(posture, trigger), trigger, left);
+            // A whole interval before it is looked at again, however long ago the last
+            // recheck was: the taskbar takes a moment to move.
+            next_recheck = Instant::now() + recheck_interval;
         }
     }
 }
 
-/// How many more times the call made at the start is repeated, after one that was
-/// `done` or not and with `left` to go otherwise.
-fn retries_after(done: bool, left: u32) -> u32 {
-    if done { 0 } else { left }
+/// A call that was not done with what it was told, and is to be made again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Retry {
+    trigger: Trigger,
+    /// How many more times, which is never none.
+    left: u32,
+}
+
+impl Retry {
+    /// What is left to do after a call for `trigger` that was `done` or not, with
+    /// `left` more to go otherwise.
+    fn after(done: bool, trigger: Trigger, left: u32) -> Option<Self> {
+        if done {
+            return None;
+        }
+        if left == 0 {
+            log::warn!("the taskbar was not seen where it was asked to go; no longer looking");
+            return None;
+        }
+        Some(Self { trigger, left })
+    }
 }
 
 /// Dispatches everything waiting in the thread's message queue. Returns false when the
@@ -508,17 +545,24 @@ mod tests {
     }
 
     #[test]
-    fn the_call_at_the_start_is_repeated_until_it_is_done_or_the_retries_run_out() {
-        assert_eq!(retries_after(true, START_RETRIES), 0);
-        assert_eq!(retries_after(false, START_RETRIES), START_RETRIES);
+    fn a_call_is_repeated_until_it_is_done_or_the_retries_run_out() {
+        let trigger = Trigger::PostureChanged;
+        assert_eq!(Retry::after(true, trigger, PLACEMENT_RETRIES), None);
+        assert_eq!(
+            Retry::after(false, trigger, PLACEMENT_RETRIES),
+            Some(Retry {
+                trigger,
+                left: PLACEMENT_RETRIES
+            })
+        );
 
-        let mut left = retries_after(false, START_RETRIES);
+        let mut retry = Retry::after(false, trigger, PLACEMENT_RETRIES);
         let mut calls = 0;
-        while left > 0 {
+        while let Some(Retry { trigger, left }) = retry {
             calls += 1;
-            left = retries_after(false, left - 1);
+            retry = Retry::after(false, trigger, left - 1);
         }
-        assert_eq!(calls, START_RETRIES);
+        assert_eq!(calls, PLACEMENT_RETRIES);
     }
 
     #[test]

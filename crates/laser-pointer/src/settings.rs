@@ -114,9 +114,6 @@ pub struct LaserPointerSettings {
     /// The button that draws while the mouse is armed is kept back whatever this says.
     pub suppress_activation_button: bool,
     pub glow_enabled: bool,
-    /// Draw as soon as the pen is close enough for the screen to sense it, instead of
-    /// only while the tip is touching.
-    pub pen_render_when_close: bool,
     pub color: Color,
     pub size: u32,
     pub decay_time_ms: u32,
@@ -140,7 +137,6 @@ impl Default for LaserPointerSettings {
             always_on_button: None,
             suppress_activation_button: true,
             glow_enabled: true,
-            pen_render_when_close: false,
             color: Color {
                 alpha: 204,
                 red: 255,
@@ -197,7 +193,6 @@ impl LaserPointerSettings {
                 defaults.suppress_activation_button,
             ),
             glow_enabled: flag("glow_enabled", defaults.glow_enabled),
-            pen_render_when_close: flag("pen_render_when_close", defaults.pen_render_when_close),
             color: text("color")
                 .and_then(Color::parse)
                 .unwrap_or(defaults.color),
@@ -231,7 +226,6 @@ impl LaserPointerSettings {
             "always_on_button": self.always_on_button.map_or("none", MouseButton::stored_name),
             "suppress_activation_button": self.suppress_activation_button,
             "glow_enabled": self.glow_enabled,
-            "pen_render_when_close": self.pen_render_when_close,
             "color": self.color.to_string(),
             "size": self.size,
             "decay_time_ms": self.decay_time_ms,
@@ -269,7 +263,6 @@ mod tests {
             always_on_button: Some(MouseButton::X2),
             suppress_activation_button: false,
             glow_enabled: false,
-            pen_render_when_close: true,
             color: Color::parse("#8000FF80").unwrap(),
             size: 24,
             decay_time_ms: 2500,

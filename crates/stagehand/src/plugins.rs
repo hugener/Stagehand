@@ -166,7 +166,6 @@ pub fn laser_pointer_options(settings: &LaserPointerSettings) -> LaserPointerOpt
             .map_or(0, |button| position(&MouseButton::SPARE, &button) + 1),
         suppress_activation_button: settings.suppress_activation_button,
         glow_enabled: settings.glow_enabled,
-        pen_render_when_close: settings.pen_render_when_close,
         color: slint::Color::from_rgb_u8(color.red, color.green, color.blue),
         opacity_percent: (f32::from(color.alpha) * 100.0 / 255.0).round() as i32,
         size: settings.size as i32,
@@ -192,7 +191,6 @@ pub fn laser_pointer_settings(options: &LaserPointerOptions) -> LaserPointerSett
             .and_then(|index| at(&MouseButton::SPARE, index)),
         suppress_activation_button: options.suppress_activation_button,
         glow_enabled: options.glow_enabled,
-        pen_render_when_close: options.pen_render_when_close,
         color: Color {
             alpha: (opacity * 255.0 / 100.0).round() as u8,
             red: options.color.red(),
@@ -286,7 +284,6 @@ mod tests {
             always_on_button: Some(MouseButton::X1),
             suppress_activation_button: false,
             glow_enabled: false,
-            pen_render_when_close: true,
             color: Color::parse("#800A84FF").unwrap(),
             size: 40,
             decay_time_ms: 2500,

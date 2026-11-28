@@ -43,6 +43,7 @@ use windows::core::{PCWSTR, w};
 use super::cursor::DrawingCursor;
 use super::graphics::{Bounds, Graphics, Rgba};
 use super::pen::PenInput;
+use super::privilege::outranked_at;
 use crate::settings::{LaserPointerSettings, MouseButton};
 use crate::stroke::{LaserStroke, StrokeOptions, Vec2};
 use stagehand_core::{Annotations, Shape, Shortcut};
@@ -99,8 +100,6 @@ const REFERENCE_SAMPLES_PER_TICK: f32 = 1.0;
 /// only bounds a burst of very fast presses.
 const MAX_PAST_STROKES: usize = 8;
 
-/// How long without a word from a hovering pen before its trail is ended.
-const PEN_IDLE_TIMEOUT_MS: u64 = 200;
 /// How long after its last report the pen still counts as being at the screen. Reports
 /// stop the moment it leaves, so this only bridges the gap between two of them.
 const PEN_RANGE_TIMEOUT_MS: u64 = 350;
@@ -535,6 +534,10 @@ struct Overlay {
     pen_awaiting_first_sample: bool,
     pen_stroke_open: bool,
     pen_capturing: bool,
+    // What has been heard from the mouse since it was armed and from the pen since it
+    // was, for the log: a laser that was on and heard nothing was kept from its input.
+    mouse_events_heard: u64,
+    pen_reports_heard: u64,
     shut_down: bool,
 }
 
@@ -580,6 +583,8 @@ impl Overlay {
             pen_awaiting_first_sample: false,
             pen_stroke_open: false,
             pen_capturing: false,
+            mouse_events_heard: 0,
+            pen_reports_heard: 0,
             shut_down: false,
         }
     }
@@ -808,8 +813,9 @@ impl Overlay {
 
     // ---- Arming -----------------------------------------------------------------
 
-    fn start_hone(&mut self, expanding: bool) {
-        let Some(centre) = cursor_position() else {
+    /// Plays the ring at `centre`, or at the mouse pointer when there is none.
+    fn start_hone(&mut self, expanding: bool, centre: Option<POINT>) {
+        let Some(centre) = centre.or_else(cursor_position) else {
             return;
         };
         // Arming draws nothing by itself, so the overlay is normally down at this point
@@ -863,6 +869,30 @@ impl Overlay {
         }
     }
 
+    /// Installs the hook afresh. Windows takes a hook away without a word when it was
+    /// slow to answer once, and one that has been in place for long, for a pen left
+    /// armed or a button that always draws, may be such a hook. Arming is when it has
+    /// to work, so that is when it is replaced.
+    fn renew_hook(&mut self) {
+        // A hook that has just reported a button going down is working, and replacing
+        // it could lose the button coming up again.
+        let in_use = self.activation_button_held
+            || self.always_on_button_held
+            || self.pen_contact
+            || self.withheld_buttons.contains(&true);
+        let previous = if in_use { None } else { self.hook.take() };
+        self.update_hook();
+        match (previous, self.hook) {
+            (Some(previous), Some(_)) => {
+                // SAFETY: the hook was installed by `update_hook` and is removed once.
+                let _ = unsafe { UnhookWindowsHookEx(previous) };
+            }
+            // No new one could be installed: the old one is better than none.
+            (Some(previous), None) => self.hook = Some(previous),
+            (None, _) => {}
+        }
+    }
+
     fn remove_hook(&mut self) {
         if let Some(hook) = self.hook.take() {
             // SAFETY: the hook was installed by `update_hook` and is removed once.
@@ -891,15 +921,17 @@ impl Overlay {
     fn arm_mouse(&mut self) {
         self.mouse_armed = true;
         self.activation_button_held = false;
-        self.update_hook();
+        self.mouse_events_heard = 0;
+        self.renew_hook();
         if self.hook.is_none() {
             self.mouse_armed = false;
             return;
         }
         // Without these there would be no sign that the shortcut did anything.
-        self.start_hone(false);
+        self.start_hone(false, None);
         self.update_drawing_cursor();
         log::info!("laser pointer armed for the mouse");
+        warn_if_kept_from_input();
     }
 
     fn disarm_mouse(&mut self) {
@@ -911,10 +943,13 @@ impl Overlay {
         // Done here and not left to `release_if_idle`, which stops early when the pen
         // is still armed and would leave the pen cursor behind.
         self.update_drawing_cursor();
-        self.start_hone(true);
+        self.start_hone(true, None);
         self.update_hook();
         self.release_if_idle();
-        log::info!("laser pointer disarmed for the mouse");
+        log::info!(
+            "laser pointer disarmed for the mouse, having heard from it {} times",
+            self.mouse_events_heard
+        );
     }
 
     fn arm_pen(&mut self) {
@@ -923,9 +958,15 @@ impl Overlay {
         self.last_pen_input_ms = 0;
         self.pen_awaiting_first_sample = false;
         self.pen_stroke_open = false;
-        self.update_hook();
+        self.pen_reports_heard = 0;
+        self.renew_hook();
         self.pen.register(self.window);
+        // The same ring as for the mouse, or there would be no telling whether the
+        // shortcut arrived. Where the pen is cannot be known before it is heard from,
+        // so the ring is drawn at the mouse pointer.
+        self.start_hone(false, None);
         log::info!("laser pointer armed for the pen");
+        warn_if_kept_from_input();
     }
 
     fn disarm_pen(&mut self) {
@@ -934,14 +975,23 @@ impl Overlay {
         }
         self.pen_armed = false;
         self.pen_contact = false;
+        // Left set, these would keep a trail drawn with the mouse from ever showing.
+        self.pen_awaiting_first_sample = false;
+        self.pen_stroke_open = false;
+        // A trail the pen was in the middle of has nothing left to end it.
+        if self.drawing && !self.activation_button_held && !self.always_on_button_held {
+            self.end_drawing();
+        }
         self.update_pen_capture(now_ms());
         self.pen.unregister();
+        let last_seen = (self.last_pen_input_ms != 0).then_some(self.last_pen_point);
+        self.start_hone(true, last_seen);
         self.update_hook();
         self.release_if_idle();
-        if !self.mouse_armed && !self.drawing && !self.hone_running(now_ms()) {
-            self.hide();
-        }
-        log::info!("laser pointer disarmed for the pen");
+        log::info!(
+            "laser pointer disarmed for the pen, having heard from it {} times",
+            self.pen_reports_heard
+        );
     }
 
     /// Drops what is still on screen once nothing can start a trail. A held always-on
@@ -1069,6 +1119,7 @@ impl Overlay {
     fn handle_mouse_input(&mut self, message: u32, event: &MSLLHOOKSTRUCT) -> bool {
         let from_pen = is_from_pen(event.dwExtraInfo);
         self.latest_position = Some(event.pt);
+        self.mouse_events_heard += 1;
 
         // Positions made from the pen are not kept here: the pen is read from its
         // digitizer instead, which is both faster and more faithful.
@@ -1084,11 +1135,8 @@ impl Overlay {
 
         if from_pen {
             if self.pen_armed {
-                if self.settings.pen_render_when_close {
-                    // Any sign of the pen counts as it being there, so the trail
-                    // follows it without it touching.
-                    self.pen_contact = message != WM_LBUTTONUP;
-                } else if message == WM_LBUTTONDOWN {
+                // The trail is drawn while the tip touches, not while it hovers.
+                if message == WM_LBUTTONDOWN {
                     self.pen_contact = true;
                 } else if message == WM_LBUTTONUP {
                     self.pen_contact = false;
@@ -1208,7 +1256,8 @@ impl Overlay {
             return;
         };
 
-        let want_draw = self.settings.pen_render_when_close || report.tip_down;
+        self.pen_reports_heard += 1;
+        let want_draw = report.tip_down;
         let was_drawing = self.drawing;
         let now = now_ms();
         // Measured before the time is updated: a gap this long means the pen left and
@@ -1257,19 +1306,6 @@ impl Overlay {
 
     fn on_render_tick(&mut self) {
         let now = now_ms();
-
-        // A hovering pen never says that it left, so silence is what ends its trail.
-        // A touching pen does say when it lifts, and one held still against the screen
-        // must not have its trail cut short.
-        if self.pen_contact
-            && self.settings.pen_render_when_close
-            && now.saturating_sub(self.last_pen_input_ms) > PEN_IDLE_TIMEOUT_MS
-        {
-            self.pen_contact = false;
-            if self.drawing && !self.activation_button_held && !self.always_on_button_held {
-                self.end_drawing();
-            }
-        }
 
         if self.drawing && self.pen_awaiting_first_sample {
             // Wait for a position reported after the trail began.
@@ -1442,6 +1478,18 @@ fn withholds_press(
     let always_draws = settings.always_on_button == Some(button);
     (draws_while_armed && (can_switch_off || button.is_spare()))
         || (always_draws && settings.suppress_activation_button && button.is_spare())
+}
+
+/// Says so in the log when the laser was switched on over a window that Windows will
+/// not let this program see the mouse and the pen over.
+fn warn_if_kept_from_input() {
+    if outranked_at(cursor_position()) {
+        log::warn!(
+            "the window in front or under the pointer may belong to a program with more \
+             rights than Stagehand, such as one run as administrator; Windows keeps the \
+             mouse and the pen over such a window to itself, so the laser may not draw there"
+        );
+    }
 }
 
 fn hone_active(hone: &Hone, now: u64) -> bool {
