@@ -8,7 +8,7 @@ pub mod stroke;
 #[cfg(windows)]
 mod windows;
 
-pub use settings::{Color, LaserPointerSettings, MouseButton};
+pub use settings::{Color, LaserPointerSettings, ModifierKey, MouseButton};
 #[cfg(windows)]
 pub use windows::LaserPointer;
 

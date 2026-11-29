@@ -48,6 +48,31 @@ impl MouseButton {
     }
 }
 
+/// A key that is held down while something else is done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModifierKey {
+    Ctrl,
+    Shift,
+    Alt,
+}
+
+impl ModifierKey {
+    /// Every key, in the order a settings page lists them.
+    pub const ALL: [Self; 3] = [Self::Ctrl, Self::Shift, Self::Alt];
+
+    fn stored_name(self) -> &'static str {
+        match self {
+            Self::Ctrl => "ctrl",
+            Self::Shift => "shift",
+            Self::Alt => "alt",
+        }
+    }
+
+    fn from_stored_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|key| key.stored_name() == name)
+    }
+}
+
 /// The colour of the trail, opacity included. Stored as `#AARRGGBB`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Color {
@@ -113,6 +138,8 @@ pub struct LaserPointerSettings {
     /// buttons go back and forward in browsers, and a middle click opens links in tabs.
     /// The button that draws while the mouse is armed is kept back whatever this says.
     pub suppress_activation_button: bool,
+    /// While this key is held, a pen that is not armed draws, with no shortcut needed.
+    pub pen_draw_key: Option<ModifierKey>,
     pub glow_enabled: bool,
     pub color: Color,
     pub size: u32,
@@ -136,6 +163,7 @@ impl Default for LaserPointerSettings {
             activation_button: MouseButton::Left,
             always_on_button: None,
             suppress_activation_button: true,
+            pen_draw_key: None,
             glow_enabled: true,
             color: Color {
                 alpha: 204,
@@ -192,6 +220,7 @@ impl LaserPointerSettings {
                 "suppress_activation_button",
                 defaults.suppress_activation_button,
             ),
+            pen_draw_key: text("pen_draw_key").and_then(ModifierKey::from_stored_name),
             glow_enabled: flag("glow_enabled", defaults.glow_enabled),
             color: text("color")
                 .and_then(Color::parse)
@@ -225,6 +254,7 @@ impl LaserPointerSettings {
             "activation_button": self.activation_button.stored_name(),
             "always_on_button": self.always_on_button.map_or("none", MouseButton::stored_name),
             "suppress_activation_button": self.suppress_activation_button,
+            "pen_draw_key": self.pen_draw_key.map_or("none", ModifierKey::stored_name),
             "glow_enabled": self.glow_enabled,
             "color": self.color.to_string(),
             "size": self.size,
@@ -262,6 +292,7 @@ mod tests {
             activation_button: MouseButton::Right,
             always_on_button: Some(MouseButton::X2),
             suppress_activation_button: false,
+            pen_draw_key: Some(ModifierKey::Shift),
             glow_enabled: false,
             color: Color::parse("#8000FF80").unwrap(),
             size: 24,
@@ -275,6 +306,7 @@ mod tests {
         assert_eq!(stored["activation_shortcut"], "");
         assert_eq!(stored["pen_activation_shortcut"], "Ctrl+Alt+F9");
         assert_eq!(stored["always_on_button"], "x2");
+        assert_eq!(stored["pen_draw_key"], "shift");
         assert_eq!(LaserPointerSettings::from_value(&stored), settings);
     }
 
@@ -328,6 +360,22 @@ mod tests {
 
             assert_eq!(settings.always_on_button, expected, "{stored}");
         }
+    }
+
+    #[test]
+    fn the_pen_draws_while_holding_no_key_unless_one_is_named() {
+        for (stored, expected) in [
+            ("none", None),
+            ("win", None),
+            ("ctrl", Some(ModifierKey::Ctrl)),
+            ("shift", Some(ModifierKey::Shift)),
+            ("alt", Some(ModifierKey::Alt)),
+        ] {
+            let settings = LaserPointerSettings::from_value(&json!({ "pen_draw_key": stored }));
+
+            assert_eq!(settings.pen_draw_key, expected, "{stored}");
+        }
+        assert_eq!(LaserPointerSettings::default().pen_draw_key, None);
     }
 
     #[test]

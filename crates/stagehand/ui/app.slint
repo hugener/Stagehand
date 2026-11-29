@@ -32,6 +32,8 @@ export struct LaserPointerOptions {
     // Position in the list of always-on buttons below; the first one is "None".
     always-on-button: int,
     suppress-activation-button: bool,
+    // Position in the list of pen keys below; the first one is "None".
+    pen-draw-key: int,
     glow-enabled: bool,
     // Without its opacity, which is kept separately.
     color: color,
@@ -675,6 +677,7 @@ component LaserPointerPage inherits VerticalLayout {
     // In the order the application expects.
     property <[string]> buttons: ["Left", "Right", "Middle", "Back (side button 1)", "Forward (side button 2)"];
     property <[string]> always-on-buttons: ["None", "Middle", "Back (side button 1)", "Forward (side button 2)"];
+    property <[string]> pen-keys: ["None", "Ctrl", "Shift", "Alt"];
     property <[{name: string, value: color}]> colors: [
         { name: "Red", value: #ff2d2d },
         { name: "Orange", value: #ff9500 },
@@ -748,6 +751,23 @@ component LaserPointerPage inherits VerticalLayout {
         checked: root.options.suppress-activation-button;
         toggled(checked) => {
             root.options.suppress-activation-button = checked;
+            root.changed(root.options);
+        }
+    }
+
+    Divider { }
+
+    SectionTitle {
+        text: "Pen";
+    }
+
+    ChoiceRow {
+        title: "Draw while holding";
+        description: "While the pen laser is off. It is on for as long as the key is held.";
+        choices: root.pen-keys;
+        choice: root.options.pen-draw-key;
+        chosen(choice) => {
+            root.options.pen-draw-key = choice;
             root.changed(root.options);
         }
     }

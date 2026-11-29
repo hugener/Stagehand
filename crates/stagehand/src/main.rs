@@ -12,7 +12,7 @@ use std::process::ExitCode;
 use slint::winit_030::winit::event_loop::{ActiveEventLoop, DeviceEvents};
 use slint::winit_030::{CustomApplicationHandler, EventResult};
 use stagehand_platform::single_instance::{self, Instance};
-use stagehand_platform::{autostart, package};
+use stagehand_platform::{autostart, package, rights};
 
 slint::include_modules!();
 
@@ -77,6 +77,15 @@ fn run() -> Result<(), Box<dyn Error>> {
             "by the user"
         }
     );
+    // Decides whether the laser pointer works over programs run as administrator.
+    if let (Some(ui_access), Some(trust)) = (rights::has_ui_access(), rights::trust_level()) {
+        log::info!(
+            "running {} UI Access, from {}, with rights that are {trust}",
+            if ui_access { "with" } else { "without" },
+            std::env::current_exe()
+                .map_or_else(|_| "?".to_owned(), |path| path.display().to_string()),
+        );
+    }
     if let Some(state) = package::startup_task_state() {
         log::info!("starting at sign-in is {state}");
     }

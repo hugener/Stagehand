@@ -11,30 +11,35 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{
+    HINSTANCE, HWND, LPARAM, LRESULT, POINT, SetLastError, WIN32_ERROR, WPARAM,
+};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetTickCount64;
+use windows::Win32::UI::Accessibility::{RegisterPointerInputTarget, UnregisterPointerInputTarget};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
     SetThreadDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::HRAWINPUT;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey,
-    UnregisterHotKey,
+    GetAsyncKeyState, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
+    RegisterHotKey, UnregisterHotKey, VIRTUAL_KEY, VK_CONTROL, VK_LBUTTON, VK_LWIN, VK_MENU,
+    VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWL_EXSTYLE,
     GetCursorPos, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, HC_ACTION, HHOOK, HTCLIENT,
-    HTTRANSPARENT, HWND_TOPMOST, KillTimer, MSG, MSLLHOOKSTRUCT, PostMessageW, PostQuitMessage,
-    RegisterClassExW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
-    SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOREDRAW, SWP_NOSIZE, SetTimer,
-    SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow, TranslateMessage,
-    UnhookWindowsHookEx, UnregisterClassW, WH_MOUSE_LL, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE,
-    WM_DPICHANGED, WM_HOTKEY, WM_INPUT, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
-    WM_NCHITTEST, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERENTER, WM_POINTERLEAVE,
-    WM_POINTERUP, WM_POINTERUPDATE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_TIMER, WM_XBUTTONDOWN,
+    HTTRANSPARENT, HWND_TOPMOST, KBDLLHOOKSTRUCT, KillTimer, MSG, MSLLHOOKSTRUCT, PT_PEN,
+    PostMessageW, PostQuitMessage, RegisterClassExW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOREDRAW, SWP_NOSIZE, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW,
+    ShowWindow, TranslateMessage, UnhookWindowsHookEx, UnregisterClassW, WH_KEYBOARD_LL,
+    WH_MOUSE_LL, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_INPUT,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_NCHITTEST,
+    WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERENTER, WM_POINTERLEAVE, WM_POINTERUP,
+    WM_POINTERUPDATE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_TIMER, WM_XBUTTONDOWN,
     WM_XBUTTONUP, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
     WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
@@ -42,9 +47,9 @@ use windows::core::{PCWSTR, w};
 
 use super::cursor::DrawingCursor;
 use super::graphics::{Bounds, Graphics, Rgba};
-use super::pen::PenInput;
+use super::pen::{PenInput, PenReport};
 use super::privilege::outranked_at;
-use crate::settings::{LaserPointerSettings, MouseButton};
+use crate::settings::{LaserPointerSettings, ModifierKey, MouseButton};
 use crate::stroke::{LaserStroke, StrokeOptions, Vec2};
 use stagehand_core::{Annotations, Shape, Shortcut};
 
@@ -60,6 +65,9 @@ const WAKE_END: usize = 0;
 const WAKE_BEGIN: usize = 1;
 const WAKE_RESUME: usize = 2;
 
+/// Set in the first part of a pointer message while the pointer touches the screen.
+const POINTER_IN_CONTACT: usize = 0x0004;
+
 const HOTKEY_MOUSE: i32 = 1;
 const HOTKEY_PEN: i32 = 2;
 
@@ -67,6 +75,18 @@ const RENDER_TIMER_ID: usize = 201;
 /// Timers are rounded to the system tick of about 15.6 ms, which lands close enough to
 /// 60 frames per second. The timer paces drawing, not the display: see `Graphics::end`.
 const RENDER_TIMER_INTERVAL_MS: u32 = 16;
+
+const KEY_HOOK_TIMER_ID: usize = 203;
+/// How often the hook that listens for a shortcut on the keyboard is put in afresh.
+/// Windows takes a hook away without a word when it was slow to answer, and with this
+/// one gone the shortcut would be dead, the one that switches the laser off included.
+const KEY_HOOK_TIMER_INTERVAL_MS: u32 = 5000;
+
+const PEN_KEY_TIMER_ID: usize = 202;
+/// How often the key that arms the pen for as long as it is held is looked at.
+/// Nothing else would notice it being pressed while the pen is away from the screen,
+/// and the pen has to be armed before it touches, not when it does.
+const PEN_KEY_TIMER_INTERVAL_MS: u32 = 50;
 
 /// Windows tags mouse messages that were made from a pen or from touch with this
 /// signature in their extra information. One bit tells touch from pen.
@@ -106,6 +126,13 @@ const PEN_RANGE_TIMEOUT_MS: u64 = 350;
 /// How far from the pen's last position the overlay takes input for itself. It only has
 /// to cover how far the pen can move between two reports; the rest is margin.
 const PEN_CAPTURE_RADIUS: i32 = 64;
+/// How soon after the key armed the pen a report with the tip down means the pen was
+/// touching already. A touch in progress is reported at once; one begun after pressing
+/// the key comes later than this.
+const PEN_FOREIGN_TOUCH_MS: u64 = 150;
+/// How long nothing has to be heard of a pen whose tip was last down before it is
+/// taken to be gone. The report of it lifting can be lost, to another desktop for one.
+const PEN_GONE_MS: u64 = 1000;
 
 thread_local! {
     // The overlay belongs to the thread that runs it. The window procedure and the hook
@@ -115,6 +142,12 @@ thread_local! {
     // Where the overlay currently takes pen input for itself, if anywhere. Kept apart
     // from the overlay so a hit test can be answered while the overlay is busy.
     static PEN_PATCH: Cell<Option<POINT>> = const { Cell::new(None) };
+
+    // What the keyboard hook listens for. Kept apart from the overlay for the same
+    // reason: a key that arrives while the overlay is busy must not be missed.
+    static KEY_WATCH: Cell<KeyWatch> = const {
+        Cell::new(KeyWatch { window: 0, shortcuts: [None; 2] })
+    };
 }
 
 /// Runs `action` on this thread's overlay. `None` when there is none, or when it is
@@ -222,6 +255,7 @@ fn run(
     // A button that draws without a shortcut needs the hook from the start; nothing
     // else will arm to install it.
     overlay.update_hook();
+    overlay.update_pen_key_watch();
     OVERLAY.set(Some(overlay));
     let _ = ready.send(Ok(window.0 as isize));
 
@@ -317,12 +351,23 @@ unsafe extern "system" fn window_procedure(
         // Whatever the pen does while the overlay has it ends here. Not passing these
         // on also keeps them from being turned into mouse messages, so the hook does
         // not see the same touch a second time.
-        WM_POINTERDOWN
-        | WM_POINTERUPDATE
-        | WM_POINTERUP
-        | WM_POINTERENTER
-        | WM_POINTERLEAVE
-        | WM_POINTERCAPTURECHANGED => LRESULT(0),
+        WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP => {
+            let report = PenReport {
+                point: POINT {
+                    x: i32::from(lparam.0 as u16 as i16),
+                    y: i32::from((lparam.0 >> 16) as u16 as i16),
+                },
+                tip_down: message != WM_POINTERUP && (wparam.0 >> 16) & POINTER_IN_CONTACT != 0,
+            };
+            with_overlay(|overlay| overlay.handle_pointer_report(report));
+            LRESULT(0)
+        }
+        // The pen is gone, or the touch was taken away: either way the tip is up.
+        WM_POINTERLEAVE | WM_POINTERCAPTURECHANGED => {
+            with_overlay(Overlay::handle_pointer_lost);
+            LRESULT(0)
+        }
+        WM_POINTERENTER => LRESULT(0),
         WM_INPUT => {
             with_overlay(|overlay| overlay.handle_raw_input(HRAWINPUT(lparam.0 as *mut _)));
             // SAFETY: the arguments are passed on exactly as Windows supplied them.
@@ -355,6 +400,14 @@ unsafe extern "system" fn window_procedure(
         }
         WM_TIMER if wparam.0 == RENDER_TIMER_ID => {
             with_overlay(Overlay::on_render_tick);
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == KEY_HOOK_TIMER_ID => {
+            with_overlay(Overlay::install_key_hook);
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == PEN_KEY_TIMER_ID => {
+            with_overlay(Overlay::on_pen_key_tick);
             LRESULT(0)
         }
         WM_DISPLAYCHANGE | WM_DPICHANGED => {
@@ -392,6 +445,45 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
     }
     // SAFETY: the arguments are passed on exactly as Windows supplied them.
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
+}
+
+unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code == HC_ACTION as i32 && matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN) {
+        // SAFETY: for this code the parameter points to the event, which stays valid
+        // for the duration of the call.
+        let event = unsafe { *(lparam.0 as *const KBDLLHOOKSTRUCT) };
+        let watch = KEY_WATCH.get();
+        for (shortcut, id) in watch.shortcuts.into_iter().zip([HOTKEY_MOUSE, HOTKEY_PEN]) {
+            let Some(shortcut) = shortcut else { continue };
+            // Inside this hook the keyboard is still as it was before the key: one
+            // that is down already is being held, and must not switch over and over.
+            if shortcut.key.virtual_key() == event.vkCode
+                && !virtual_key_held(event.vkCode)
+                && modifiers_held_are(&shortcut)
+            {
+                // SAFETY: the window belongs to this thread; one that is gone only
+                // makes the call fail.
+                let _ = unsafe {
+                    PostMessageW(
+                        Some(HWND(watch.window as *mut _)),
+                        WM_HOTKEY,
+                        WPARAM(id as usize),
+                        LPARAM(0),
+                    )
+                };
+            }
+        }
+    }
+    // SAFETY: the arguments are passed on exactly as Windows supplied them.
+    unsafe { CallNextHookEx(None, code, wparam, lparam) }
+}
+
+/// The shortcuts that are listened for on the keyboard, for the mouse and for the pen,
+/// and the window to tell.
+#[derive(Clone, Copy, Default)]
+struct KeyWatch {
+    window: isize,
+    shortcuts: [Option<Shortcut>; 2],
 }
 
 fn is_from_pen(extra_information: usize) -> bool {
@@ -488,6 +580,13 @@ struct Overlay {
     instance: HINSTANCE,
     window: HWND,
     hook: Option<HHOOK>,
+    // The shortcuts Windows would not register, for the mouse and for the pen, which
+    // are listened for on the keyboard instead, and the hook that does the listening.
+    // See `update_hotkeys`.
+    watched_shortcuts: [Option<Shortcut>; 2],
+    key_hook: Option<HHOOK>,
+    // When it was last said in the log that the pen was armed by its key and not heard.
+    quiet_key_logged_ms: u64,
     graphics: Option<Graphics>,
     shared: Arc<Shared>,
     settings: LaserPointerSettings,
@@ -534,6 +633,30 @@ struct Overlay {
     pen_awaiting_first_sample: bool,
     pen_stroke_open: bool,
     pen_capturing: bool,
+    // Windows is sending everything the pen does to the overlay, wherever it is. See
+    // `update_pen_redirection`.
+    pen_redirected: bool,
+    // Windows refused that since the pen was armed, so it is not asked again.
+    pen_redirection_refused: bool,
+    pen_key_watched: bool,
+    // The pen is armed by the key that arms it while held, not by its shortcut.
+    pen_armed_by_key: bool,
+    // The pen was armed by its key and has not been heard from since, and when that
+    // was.
+    pen_unheard_since_key: bool,
+    pen_armed_by_key_ms: u64,
+    // Whether the press Windows made of the pen's touch was kept from the application,
+    // so that the release goes the same way whatever has changed since.
+    pen_press_withheld: Option<bool>,
+    // The key was pressed with the pen already touching an application. That touch is
+    // the application's to the end: it is not drawn and nothing of it is held back.
+    pen_foreign_touch: bool,
+    // Whether the shortcut that switches the pen laser off again is in place.
+    pen_shortcut_registered: bool,
+    // What the overlay has been sent of the pen since it was armed, for the log.
+    pen_pointer_messages_heard: u64,
+    // The tip as the digitizer reported it last.
+    pen_tip_down: bool,
     // What has been heard from the mouse since it was armed and from the pen since it
     // was, for the log: a laser that was on and heard nothing was kept from its input.
     mouse_events_heard: u64,
@@ -553,6 +676,9 @@ impl Overlay {
             instance,
             window,
             hook: None,
+            watched_shortcuts: [None; 2],
+            key_hook: None,
+            quiet_key_logged_ms: 0,
             graphics: None,
             shared,
             settings,
@@ -583,6 +709,17 @@ impl Overlay {
             pen_awaiting_first_sample: false,
             pen_stroke_open: false,
             pen_capturing: false,
+            pen_redirected: false,
+            pen_redirection_refused: false,
+            pen_key_watched: false,
+            pen_armed_by_key: false,
+            pen_unheard_since_key: false,
+            pen_armed_by_key_ms: 0,
+            pen_press_withheld: None,
+            pen_foreign_touch: false,
+            pen_shortcut_registered: false,
+            pen_pointer_messages_heard: 0,
+            pen_tip_down: false,
             mouse_events_heard: 0,
             pen_reports_heard: 0,
             shut_down: false,
@@ -874,6 +1011,7 @@ impl Overlay {
     /// armed or a button that always draws, may be such a hook. Arming is when it has
     /// to work, so that is when it is replaced.
     fn renew_hook(&mut self) {
+        self.install_key_hook();
         // A hook that has just reported a button going down is working, and replacing
         // it could lose the button coming up again.
         let in_use = self.activation_button_held
@@ -909,10 +1047,38 @@ impl Overlay {
     }
 
     fn switch_pen(&mut self) {
-        if self.pen_armed {
+        if self.pen_armed_by_key {
+            // The shortcut pressed while the key holds the pen laser on keeps it on
+            // when the key is let go.
+            self.pen_armed_by_key = false;
+            self.pen_unheard_since_key = false;
+            // What arming with the shortcut shows and says, which the key did not.
+            let last_seen = (self.last_pen_input_ms != 0).then_some(self.last_pen_point);
+            self.start_hone(false, last_seen);
+            log::info!("laser pointer armed for the pen");
+            warn_if_kept_from_input();
+        } else if self.pen_armed {
             self.disarm_pen();
         } else {
-            self.arm_pen();
+            self.arm_pen(false);
+        }
+    }
+
+    /// Arms the pen for as long as the key for that is held.
+    fn on_pen_key_tick(&mut self) {
+        let draw_key_held = self.settings.pen_draw_key.is_some_and(key_held);
+        // Not in the middle of a press: the key is then held for something that is
+        // being done to an application, such as dragging a copy.
+        if draw_key_held && !self.pen_armed && !button_held() {
+            self.arm_pen(true);
+        } else if self.pen_armed_by_key && !draw_key_held {
+            // A touch is finished with the key let go, like any other. One that has
+            // gone quiet is over, whether or not its end was heard.
+            let touching = self.pen_tip_down || self.pen_contact;
+            let quiet = now_ms().saturating_sub(self.last_pen_input_ms) > PEN_GONE_MS;
+            if !touching || quiet {
+                self.disarm_pen();
+            }
         }
     }
 
@@ -952,15 +1118,36 @@ impl Overlay {
         );
     }
 
-    fn arm_pen(&mut self) {
+    /// `by_key` says the pen is armed by the key that arms it while held, which needs
+    /// no ring to say so and is undone when the key is let go.
+    fn arm_pen(&mut self, by_key: bool) {
         self.pen_armed = true;
+        self.pen_armed_by_key = by_key;
+        self.pen_unheard_since_key = by_key;
+        self.pen_armed_by_key_ms = now_ms();
         self.pen_contact = false;
         self.last_pen_input_ms = 0;
         self.pen_awaiting_first_sample = false;
         self.pen_stroke_open = false;
+        self.forget_pen_touch();
         self.pen_reports_heard = 0;
+        self.pen_pointer_messages_heard = 0;
+        // Asked again with the shortcut only: the key may be pressed all day long, and
+        // the answer does not change that often.
+        if !by_key {
+            self.pen_redirection_refused = false;
+        }
         self.renew_hook();
         self.pen.register(self.window);
+        // Now and not when the pen is first heard from: its first touch may come
+        // before anything else is heard of it.
+        self.update_pen_capture(now_ms());
+        self.update_pen_key_watch();
+        if by_key {
+            // Not a word in the log: the key may be one that is pressed all day long
+            // for other things.
+            return;
+        }
         // The same ring as for the mouse, or there would be no telling whether the
         // shortcut arrived. Where the pen is cannot be known before it is heard from,
         // so the ring is drawn at the mouse pointer.
@@ -974,6 +1161,7 @@ impl Overlay {
             return;
         }
         self.pen_armed = false;
+        let by_key = std::mem::take(&mut self.pen_armed_by_key);
         self.pen_contact = false;
         // Left set, these would keep a trail drawn with the mouse from ever showing.
         self.pen_awaiting_first_sample = false;
@@ -982,16 +1170,43 @@ impl Overlay {
         if self.drawing && !self.activation_button_held && !self.always_on_button_held {
             self.end_drawing();
         }
+        self.forget_pen_touch();
         self.update_pen_capture(now_ms());
+        self.update_pen_key_watch();
         self.pen.unregister();
-        let last_seen = (self.last_pen_input_ms != 0).then_some(self.last_pen_point);
-        self.start_hone(true, last_seen);
+        if !by_key {
+            let last_seen = (self.last_pen_input_ms != 0).then_some(self.last_pen_point);
+            self.start_hone(true, last_seen);
+        }
         self.update_hook();
-        self.release_if_idle();
-        log::info!(
-            "laser pointer disarmed for the pen, having heard from it {} times",
-            self.pen_reports_heard
-        );
+        let heard = self.pen_reports_heard + self.pen_pointer_messages_heard;
+        if by_key && self.render_loop_running {
+            // Letting go of the key is not a reason to wipe what was just drawn: the
+            // loop lets it fade and then takes the overlay down by itself.
+        } else {
+            self.release_if_idle();
+        }
+        let now = now_ms();
+        if by_key && heard == 0 && now.saturating_sub(self.quiet_key_logged_ms) > 10_000 {
+            // Now and then only: the key may be pressed all day long for other things.
+            self.quiet_key_logged_ms = now;
+            log::info!(
+                "laser pointer was armed for the pen by its key and heard nothing from the pen"
+            );
+        }
+        if !by_key || heard > 0 {
+            log::info!(
+                "laser pointer disarmed for the pen{}, having heard from it {} times and been \
+                 sent what it did {} times",
+                if by_key {
+                    " by letting go of its key"
+                } else {
+                    ""
+                },
+                self.pen_reports_heard,
+                self.pen_pointer_messages_heard
+            );
+        }
     }
 
     /// Drops what is still on screen once nothing can start a trail. A held always-on
@@ -1024,7 +1239,10 @@ impl Overlay {
         self.shut_down = true;
         self.mouse_armed = false;
         self.pen_armed = false;
+        self.pen_armed_by_key = false;
+        self.forget_pen_touch();
         self.update_pen_capture(now_ms());
+        self.update_pen_key_watch();
         self.drawing = false;
         self.activation_button_held = false;
         self.always_on_button_held = false;
@@ -1134,7 +1352,18 @@ impl Overlay {
         let mut swallow = false;
 
         if from_pen {
-            if self.pen_armed {
+            let laser = self.pen_armed && !self.pen_foreign_touch;
+            // A release goes where its press went: an application that saw only one of
+            // the two would think the button stuck.
+            let ours = match message {
+                WM_LBUTTONDOWN => {
+                    self.pen_press_withheld = Some(laser);
+                    laser
+                }
+                WM_LBUTTONUP => self.pen_press_withheld.take().unwrap_or(laser),
+                _ => laser,
+            };
+            if ours {
                 // The trail is drawn while the tip touches, not while it hovers.
                 if message == WM_LBUTTONDOWN {
                     self.pen_contact = true;
@@ -1210,6 +1439,11 @@ impl Overlay {
         }
     }
 
+    fn forget_pen_touch(&mut self) {
+        self.pen_tip_down = false;
+        self.pen_foreign_touch = false;
+    }
+
     fn pen_present(&self, now: u64) -> bool {
         self.pen_armed
             && self.last_pen_input_ms != 0
@@ -1226,7 +1460,10 @@ impl Overlay {
     /// lands here and the application never sees it. Everywhere else, and whenever the
     /// pen is away, input passes through as usual.
     fn update_pen_capture(&mut self, now: u64) {
-        let capture = self.pen_present(now);
+        self.update_pen_redirection();
+        // With everything the pen does sent here anyway, there is nothing to stand in
+        // front of.
+        let capture = !self.pen_redirected && self.pen_present(now) && !self.pen_foreign_touch;
         PEN_PATCH.set(capture.then_some(self.last_pen_point));
         if capture == self.pen_capturing {
             return;
@@ -1248,6 +1485,93 @@ impl Overlay {
         }
     }
 
+    /// Standing in front of the application only works once the pen has been heard
+    /// near the screen, and a pen brought down fast touches before that. A program with
+    /// UI Access can have Windows send it everything the pen does instead, wherever the
+    /// pen is and whatever is under it, which leaves nothing to be late for. Windows
+    /// refuses this to a program without UI Access, and standing in front is then what
+    /// is left.
+    ///
+    /// It lasts while the pen is armed.
+    fn update_pen_redirection(&mut self) {
+        let wanted = self.pen_armed;
+        if wanted == self.pen_redirected || (wanted && self.pen_redirection_refused) {
+            return;
+        }
+        if wanted {
+            // SAFETY: the window belongs to this thread.
+            match unsafe { RegisterPointerInputTarget(self.window, PT_PEN) } {
+                Ok(()) => {
+                    self.pen_redirected = true;
+                    if !self.pen_armed_by_key {
+                        log::info!("Windows sends everything the pen does to the laser pointer");
+                    }
+                }
+                Err(error) => {
+                    self.pen_redirection_refused = true;
+                    log::info!(
+                        "Windows does not send everything the pen does to the laser pointer, \
+                         which takes UI Access, so the pen is caught where it is seen: {error}"
+                    );
+                }
+            }
+        } else {
+            // SAFETY: the window belongs to this thread.
+            if let Err(error) = unsafe { UnregisterPointerInputTarget(self.window, PT_PEN) } {
+                log::warn!("could not give the pen back to the applications: {error}");
+            }
+            self.pen_redirected = false;
+        }
+    }
+
+    /// Looks at the key that arms the pen while held every so often, for as long as
+    /// there is such a key.
+    fn update_pen_key_watch(&mut self) {
+        let wanted = !self.shut_down && self.settings.pen_draw_key.is_some();
+        if wanted == self.pen_key_watched {
+            return;
+        }
+        // SAFETY: the window belongs to this thread; the timer is delivered to it as a
+        // message, and stopping one stops the one started here.
+        unsafe {
+            if wanted {
+                self.pen_key_watched = SetTimer(
+                    Some(self.window),
+                    PEN_KEY_TIMER_ID,
+                    PEN_KEY_TIMER_INTERVAL_MS,
+                    None,
+                ) != 0;
+            } else {
+                let _ = KillTimer(Some(self.window), PEN_KEY_TIMER_ID);
+                self.pen_key_watched = false;
+            }
+        }
+    }
+
+    /// What the overlay is sent of the pen itself, which is everything while Windows
+    /// redirects the pen to it. The digitizer's own reports are finer and are what is
+    /// drawn from; this only stands in for them with a pen they do not come from.
+    fn handle_pointer_report(&mut self, report: PenReport) {
+        if !self.pen_armed {
+            return;
+        }
+        self.pen_pointer_messages_heard += 1;
+        if self.pen_redirected && self.pen_reports_heard == 0 {
+            self.handle_pen_report(report);
+        }
+    }
+
+    /// The pen left, or its touch was taken away. With everything it does sent here
+    /// that is the end of the touch, whether or not the digitizer said so.
+    fn handle_pointer_lost(&mut self) {
+        if self.pen_armed && self.pen_redirected && self.pen_tip_down {
+            self.handle_pen_report(PenReport {
+                point: self.last_pen_point,
+                tip_down: false,
+            });
+        }
+    }
+
     fn handle_raw_input(&mut self, input: HRAWINPUT) {
         if !self.pen_armed {
             return;
@@ -1255,11 +1579,25 @@ impl Overlay {
         let Some(report) = self.pen.read(input) else {
             return;
         };
-
         self.pen_reports_heard += 1;
-        let want_draw = report.tip_down;
+        self.handle_pen_report(report);
+    }
+
+    fn handle_pen_report(&mut self, report: PenReport) {
         let was_drawing = self.drawing;
         let now = now_ms();
+        if std::mem::take(&mut self.pen_unheard_since_key)
+            && report.tip_down
+            && now.saturating_sub(self.pen_armed_by_key_ms) < PEN_FOREIGN_TOUCH_MS
+        {
+            self.pen_foreign_touch = true;
+        } else if !report.tip_down {
+            self.pen_foreign_touch = false;
+        }
+        // The tip stays down until a report says otherwise, however long the pen is
+        // quiet: one that left and came back is heard hovering before it touches.
+        self.pen_tip_down = report.tip_down;
+        let want_draw = report.tip_down && !self.pen_foreign_touch;
         // Measured before the time is updated: a gap this long means the pen left and
         // came back somewhere else, and the positions either side must not be joined.
         let resumed_after_gap = self.last_pen_input_ms != 0
@@ -1407,23 +1745,67 @@ impl Overlay {
         {
             self.update_hotkeys();
         }
-        // Without its shortcut the pen could not be disarmed again.
-        if self.settings.pen_activation_shortcut.is_none() {
+        // Without its shortcut the pen could not be disarmed again, and with all it
+        // does sent here, no application would get the pen back. That goes for a
+        // shortcut that could not be registered as much as for none at all.
+        if !self.pen_shortcut_registered && !self.pen_armed_by_key {
             self.disarm_pen();
         }
+        // The key that held the pen armed may no longer be the one that does.
+        if self.pen_armed_by_key && self.settings.pen_draw_key.is_none() {
+            self.disarm_pen();
+        }
+        self.update_pen_key_watch();
     }
 
-    fn unregister_hotkeys(&self) {
+    fn unregister_hotkeys(&mut self) {
         for id in [HOTKEY_MOUSE, HOTKEY_PEN] {
             // SAFETY: the window belongs to this thread; an id that was never
             // registered only makes the call fail.
             let _ = unsafe { UnregisterHotKey(Some(self.window), id) };
+        }
+        self.watched_shortcuts = [None; 2];
+        KEY_WATCH.set(KeyWatch::default());
+        // SAFETY: stops the timer started in `update_hotkeys`, if it was.
+        let _ = unsafe { KillTimer(Some(self.window), KEY_HOOK_TIMER_ID) };
+        if let Some(hook) = self.key_hook.take() {
+            // SAFETY: the hook was installed by `install_key_hook` and is removed once.
+            let _ = unsafe { UnhookWindowsHookEx(hook) };
+        }
+    }
+
+    /// Listens on the keyboard for the shortcuts Windows would not register, with a
+    /// fresh hook: Windows takes one away without a word when it was slow to answer
+    /// once. The new one goes in before the old one comes out. The key is not kept
+    /// from anyone: holding back a key pressed with the Windows key makes letting go
+    /// of the Windows key open the Start menu.
+    fn install_key_hook(&mut self) -> bool {
+        if self.watched_shortcuts.iter().all(Option::is_none) {
+            return false;
+        }
+        // SAFETY: the hook procedure is a plain function that lives as long as the
+        // process, and the hook is removed before this thread ends.
+        match unsafe {
+            SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), Some(self.instance), 0)
+        } {
+            Ok(hook) => {
+                if let Some(previous) = self.key_hook.replace(hook) {
+                    // SAFETY: the hook was installed here earlier and is removed once.
+                    let _ = unsafe { UnhookWindowsHookEx(previous) };
+                }
+                true
+            }
+            Err(error) => {
+                log::error!("could not listen to the keyboard for a shortcut: {error}");
+                self.key_hook.is_some()
+            }
         }
     }
 
     fn update_hotkeys(&mut self) {
         self.unregister_hotkeys();
         self.mouse_shortcut_registered = false;
+        self.pen_shortcut_registered = false;
         for (id, shortcut, purpose) in [
             (HOTKEY_MOUSE, self.settings.activation_shortcut, "mouse"),
             (HOTKEY_PEN, self.settings.pen_activation_shortcut, "pen"),
@@ -1436,8 +1818,11 @@ impl Overlay {
                 continue;
             }
             // SAFETY: the window belongs to this thread and outlives the registration,
-            // which `shut_down` removes.
+            // which `shut_down` removes. The error is cleared first because a refusal
+            // does not always set one, and the one left by something else would be
+            // reported in its place.
             let registered = unsafe {
+                SetLastError(WIN32_ERROR(0));
                 RegisterHotKey(
                     Some(self.window),
                     id,
@@ -1448,13 +1833,51 @@ impl Overlay {
             match registered {
                 Ok(()) => {
                     self.mouse_shortcut_registered |= id == HOTKEY_MOUSE;
+                    self.pen_shortcut_registered |= id == HOTKEY_PEN;
                     log::info!("laser pointer {purpose} shortcut is {shortcut}");
                 }
-                Err(error) => log::error!(
-                    "could not register {shortcut} as the {purpose} shortcut, which usually \
-                     means something else is using it: {error}"
-                ),
+                // The pen was given the shortcut the mouse has just been given.
+                Err(_)
+                    if id == HOTKEY_PEN && Some(shortcut) == self.settings.activation_shortcut =>
+                {
+                    log::error!(
+                        "{shortcut} is the mouse shortcut already and was not registered for \
+                         the pen as well"
+                    );
+                }
+                Err(error) => {
+                    // Something else has the shortcut, or Windows keeps it to itself.
+                    // It was chosen here on purpose, so it is listened for on the
+                    // keyboard instead. Whatever else answers it still does.
+                    let index = usize::from(id == HOTKEY_PEN);
+                    self.watched_shortcuts[index] = Some(shortcut);
+                    log::warn!(
+                        "Windows would not register {shortcut} as the {purpose} shortcut, \
+                         which usually means something else is using it ({error}); listening \
+                         for it on the keyboard instead"
+                    );
+                }
             }
+        }
+        if self.install_key_hook() {
+            KEY_WATCH.set(KeyWatch {
+                window: self.window.0 as isize,
+                shortcuts: self.watched_shortcuts,
+            });
+            self.mouse_shortcut_registered |= self.watched_shortcuts[0].is_some();
+            self.pen_shortcut_registered |= self.watched_shortcuts[1].is_some();
+            // SAFETY: the window belongs to this thread; the timer is delivered to it
+            // as a message and stopped in `unregister_hotkeys`.
+            unsafe {
+                SetTimer(
+                    Some(self.window),
+                    KEY_HOOK_TIMER_ID,
+                    KEY_HOOK_TIMER_INTERVAL_MS,
+                    None,
+                )
+            };
+        } else {
+            self.watched_shortcuts = [None; 2];
         }
     }
 }
@@ -1478,6 +1901,37 @@ fn withholds_press(
     let always_draws = settings.always_on_button == Some(button);
     (draws_while_armed && (can_switch_off || button.is_spare()))
         || (always_draws && settings.suppress_activation_button && button.is_spare())
+}
+
+fn virtual_key_held(virtual_key: u32) -> bool {
+    // SAFETY: the call takes a key code and has no preconditions.
+    unsafe { GetAsyncKeyState(virtual_key as i32) < 0 }
+}
+
+/// Whether exactly the modifier keys of `shortcut` are held, no more and no fewer.
+fn modifiers_held_are(shortcut: &Shortcut) -> bool {
+    // SAFETY: the calls take a key code and have no preconditions.
+    let held = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(key.0)) < 0 };
+    (held(VK_LWIN) || held(VK_RWIN)) == shortcut.win
+        && held(VK_CONTROL) == shortcut.ctrl
+        && held(VK_MENU) == shortcut.alt
+        && held(VK_SHIFT) == shortcut.shift
+}
+
+/// Whether the left button is down, which a pen touching an application is as well.
+fn button_held() -> bool {
+    // SAFETY: the call takes a key code and has no preconditions.
+    unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON.0)) < 0 }
+}
+
+fn key_held(key: ModifierKey) -> bool {
+    let virtual_key = match key {
+        ModifierKey::Ctrl => VK_CONTROL,
+        ModifierKey::Shift => VK_SHIFT,
+        ModifierKey::Alt => VK_MENU,
+    };
+    // SAFETY: the call takes a key code and has no preconditions.
+    unsafe { GetAsyncKeyState(i32::from(virtual_key.0)) < 0 }
 }
 
 /// Says so in the log when the laser was switched on over a window that Windows will

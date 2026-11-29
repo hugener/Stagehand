@@ -1,6 +1,8 @@
 use slint::{ModelRc, SharedString, VecModel};
 use stagehand_core::{Annotations, Key, Plugin, Shortcut};
-use stagehand_laser_pointer::{Color, LaserPointer, LaserPointerSettings, MouseButton};
+use stagehand_laser_pointer::{
+    Color, LaserPointer, LaserPointerSettings, ModifierKey, MouseButton,
+};
 use stagehand_presenter_window::{PresenterWindow, PresenterWindowSettings};
 use stagehand_taskbar_switch::{Placement, TaskbarSwitch, TaskbarSwitchSettings};
 
@@ -62,7 +64,8 @@ pub fn taskbar_switch_settings(options: &TaskbarSwitchOptions) -> TaskbarSwitchS
 
 // The settings window shows a shortcut's key as its position in a list that starts with
 // "None" and goes on with every key, and a mouse button as its position in
-// `MouseButton::ALL`. The always-on button is "None" followed by `MouseButton::SPARE`.
+// `MouseButton::ALL`. The always-on button is "None" followed by `MouseButton::SPARE`,
+// and the key the pen draws while holding is "None" followed by `ModifierKey::ALL`.
 
 /// The names the settings window lists for a shortcut's key.
 pub fn shortcut_keys() -> ModelRc<SharedString> {
@@ -165,6 +168,9 @@ pub fn laser_pointer_options(settings: &LaserPointerSettings) -> LaserPointerOpt
             .always_on_button
             .map_or(0, |button| position(&MouseButton::SPARE, &button) + 1),
         suppress_activation_button: settings.suppress_activation_button,
+        pen_draw_key: settings
+            .pen_draw_key
+            .map_or(0, |key| position(&ModifierKey::ALL, &key) + 1),
         glow_enabled: settings.glow_enabled,
         color: slint::Color::from_rgb_u8(color.red, color.green, color.blue),
         opacity_percent: (f32::from(color.alpha) * 100.0 / 255.0).round() as i32,
@@ -190,6 +196,10 @@ pub fn laser_pointer_settings(options: &LaserPointerOptions) -> LaserPointerSett
             .checked_sub(1)
             .and_then(|index| at(&MouseButton::SPARE, index)),
         suppress_activation_button: options.suppress_activation_button,
+        pen_draw_key: options
+            .pen_draw_key
+            .checked_sub(1)
+            .and_then(|index| at(&ModifierKey::ALL, index)),
         glow_enabled: options.glow_enabled,
         color: Color {
             alpha: (opacity * 255.0 / 100.0).round() as u8,
@@ -283,6 +293,7 @@ mod tests {
             activation_button: MouseButton::X2,
             always_on_button: Some(MouseButton::X1),
             suppress_activation_button: false,
+            pen_draw_key: Some(ModifierKey::Alt),
             glow_enabled: false,
             color: Color::parse("#800A84FF").unwrap(),
             size: 40,
@@ -312,6 +323,15 @@ mod tests {
             );
         }
         assert_eq!(self::shortcut(&shortcut_options(None)), None);
+
+        for key in ModifierKey::ALL {
+            let settings = LaserPointerSettings {
+                pen_draw_key: Some(key),
+                ..LaserPointerSettings::default()
+            };
+            let options = laser_pointer_options(&settings);
+            assert_eq!(laser_pointer_settings(&options).pen_draw_key, Some(key));
+        }
 
         for button in MouseButton::SPARE {
             let settings = LaserPointerSettings {
