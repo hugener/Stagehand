@@ -18,6 +18,13 @@ log.workspace = true
 serde_json.workspace = true
 slint.workspace = true
 
+[features]
+# Asks Windows for UI Access, which lets the laser pointer see the mouse and the pen over
+# programs run as administrator. Windows only starts such a program when it is signed
+# and installed under Program Files, so this is off for ordinary builds. See
+# packaging/build-ui-access-test.ps1.
+ui-access = []
+
 [build-dependencies]
 slint-build.workspace = true
 winresource.workspace = true
