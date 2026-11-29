@@ -53,7 +53,7 @@ use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemIntero
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetSystemMetrics,
     GetWindowLongPtrW, LoadIconW, PostMessageW, RegisterClassExW, SM_CXVIRTUALSCREEN,
-    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
+    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, UnregisterClassW,
     WM_CLOSE, WNDCLASSEXW, WS_EX_APPWINDOW, WS_POPUP,
 };
@@ -189,8 +189,22 @@ struct Capture {
 
 impl Drop for Capture {
     fn drop(&mut self) {
-        let _ = self.session.Close();
-        let _ = self.pool.Close();
+        // Closing asks Windows' capture service to stop, and waits for the answer for
+        // as long as it takes, which has been seen to be forever when the captured
+        // window had just closed. So it is done on a thread of its own: this one is the
+        // presenter's, which also answers "Stop sharing" and keeps the outline right.
+        let (session, pool) = (self.session.clone(), self.pool.clone());
+        let closing = std::thread::Builder::new()
+            .name("presenter-window-capture-close".to_owned())
+            .spawn(move || {
+                let _ = session.Close();
+                let _ = pool.Close();
+                log::debug!("the presenter window's capture is closed");
+            });
+        if let Err(error) = closing {
+            // Left unclosed, the capture stops when the last reference to it goes.
+            log::warn!("could not close the presenter window's capture: {error}");
+        }
     }
 }
 
@@ -554,12 +568,14 @@ impl Mirror {
     pub fn present(&mut self, shapes: &[Shape], now_ms: u64) -> bool {
         // The window going away is the normal end of a presentation.
         if !target::is_alive(self.target) {
+            log::info!("the shared window was closed");
             return false;
         }
         if let Some(rect) = target::visible_bounds(self.target) {
             self.target_rect = rect;
         }
         if !self.take_frame() {
+            log::warn!("the presenter window could not follow the shared window's new size");
             return false;
         }
         // The user may only now have answered whether the outline can be left out.
@@ -634,10 +650,21 @@ impl Mirror {
             }
             self.context.PopAxisAlignedClip();
 
-            self.context.EndDraw(None, None).is_ok()
+            let shown = self.context.EndDraw(None, None).is_ok()
                 // Never waits: a window parked off screen has no display to wait for.
-                && self.swap_chain.Present(0, DXGI_PRESENT(0)).is_ok()
+                && self.swap_chain.Present(0, DXGI_PRESENT(0)).is_ok();
+            if !shown {
+                log::warn!("the presenter window lost its graphics device");
+            }
+            shown
         }
+    }
+
+    /// Takes the presenter window out of sight, and out of whatever shows it in a call,
+    /// at once: what is left of stopping may take a while.
+    pub fn hide(&self) {
+        // SAFETY: the window belongs to this thread.
+        let _ = unsafe { ShowWindow(self.window, SW_HIDE) };
     }
 
     /// Fills one shape, moved from screen pixels into the mirror.

@@ -521,14 +521,19 @@ impl Presenter {
 
     /// Does nothing when nothing is shared, so the shortcut is harmless at any time.
     fn stop_sharing(&mut self) {
-        if self.mirror.take().is_none() {
+        let Some(mirror) = self.mirror.take() else {
             return;
-        }
-        self.annotations.set_watched(false);
-        self.annotations.clear();
-        self.border.hide();
+        };
+        // Everything that shows goes first, and letting go of the mirror last: that
+        // involves Windows' capture service, and if it is slow the outline and the
+        // presenter window must not be left behind waiting for it.
         // SAFETY: stops the timer started in `share`.
         let _ = unsafe { KillTimer(Some(self.window), RENDER_TIMER_ID) };
+        self.border.hide();
+        mirror.hide();
+        self.annotations.set_watched(false);
+        self.annotations.clear();
+        drop(mirror);
         log::info!("presenter window stopped");
     }
 
@@ -539,7 +544,7 @@ impl Presenter {
         let now = now_ms();
         let alive = self.annotations.read(|shapes| mirror.present(shapes, now));
         if !alive {
-            log::info!("the shared window is gone");
+            log::info!("sharing ends with the shared window");
             self.stop_sharing();
             return;
         }
