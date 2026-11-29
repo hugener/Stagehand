@@ -29,19 +29,19 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWL_EXSTYLE,
-    GetCursorPos, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, HC_ACTION, HHOOK, HTCLIENT,
-    HTTRANSPARENT, HWND_TOPMOST, KBDLLHOOKSTRUCT, KillTimer, MSG, MSLLHOOKSTRUCT, PT_PEN,
-    PostMessageW, PostQuitMessage, RegisterClassExW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
-    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOREDRAW, SWP_NOSIZE, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW,
-    ShowWindow, TranslateMessage, UnhookWindowsHookEx, UnregisterClassW, WH_KEYBOARD_LL,
-    WH_MOUSE_LL, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_INPUT,
-    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_NCHITTEST,
-    WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERENTER, WM_POINTERLEAVE, WM_POINTERUP,
-    WM_POINTERUPDATE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_TIMER, WM_XBUTTONDOWN,
-    WM_XBUTTONUP, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GW_HWNDPREV,
+    GWL_EXSTYLE, GetCursorPos, GetMessageW, GetSystemMetrics, GetWindow, GetWindowLongPtrW,
+    HC_ACTION, HHOOK, HTCLIENT, HTTRANSPARENT, HWND_TOPMOST, KBDLLHOOKSTRUCT, KillTimer, MSG,
+    MSLLHOOKSTRUCT, PT_PEN, PostMessageW, PostQuitMessage, RegisterClassExW, SM_CXVIRTUALSCREEN,
+    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE, SW_SHOWNOACTIVATE,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOREDRAW, SWP_NOSIZE, SetTimer,
+    SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow, TranslateMessage,
+    UnhookWindowsHookEx, UnregisterClassW, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_DESTROY,
+    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_INPUT, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_NCHITTEST, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN,
+    WM_POINTERENTER, WM_POINTERLEAVE, WM_POINTERUP, WM_POINTERUPDATE, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    WM_SYSKEYDOWN, WM_TIMER, WM_XBUTTONDOWN, WM_XBUTTONUP, WNDCLASSEXW, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
@@ -129,6 +129,8 @@ const PEN_CAPTURE_RADIUS: i32 = 64;
 /// How soon after the key armed the pen a report with the tip down means the pen was
 /// touching already. A touch in progress is reported at once; one begun after pressing
 /// the key comes later than this.
+/// How often the overlay, while it is up, looks whether anything has come in front of it.
+const ON_TOP_CHECK_MS: u64 = 250;
 const PEN_FOREIGN_TOUCH_MS: u64 = 150;
 /// How long nothing has to be heard of a pen whose tip was last down before it is
 /// taken to be gone. The report of it lifting can be lost, to another desktop for one.
@@ -623,6 +625,8 @@ struct Overlay {
     drawing: bool,
     render_loop_running: bool,
     visible: bool,
+    // When the overlay last looked whether anything had come in front of it.
+    on_top_checked_ms: u64,
     hone: Option<Hone>,
     cursor: DrawingCursor,
 
@@ -700,6 +704,7 @@ impl Overlay {
             drawing: false,
             render_loop_running: false,
             visible: false,
+            on_top_checked_ms: 0,
             hone: None,
             cursor: DrawingCursor::new(),
             pen: PenInput::default(),
@@ -802,6 +807,35 @@ impl Overlay {
             );
         }
         self.visible = true;
+    }
+
+    /// Being put on top when shown does not last: the taskbar, for one, comes in front of
+    /// every other window that stays on top when it is touched or clicked, and the trail
+    /// would then be drawn behind it. So while the overlay is up it looks now and then
+    /// whether anything is in front of it, and goes back on top if so.
+    ///
+    /// Windows that Windows keeps in a layer of their own above these, such as its
+    /// notifications and the Start menu, stay in front whatever is done here: only a
+    /// program with UI Access is let into that layer.
+    fn keep_on_top(&mut self, now: u64) {
+        if !self.visible || now.saturating_sub(self.on_top_checked_ms) < ON_TOP_CHECK_MS {
+            return;
+        }
+        self.on_top_checked_ms = now;
+        // SAFETY: the window belongs to this thread; the calls only look at and move it.
+        unsafe {
+            if GetWindow(self.window, GW_HWNDPREV).is_ok_and(|above| !above.is_invalid()) {
+                let _ = SetWindowPos(
+                    self.window,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                );
+            }
+        }
     }
 
     fn hide(&mut self) {
@@ -1644,6 +1678,7 @@ impl Overlay {
 
     fn on_render_tick(&mut self) {
         let now = now_ms();
+        self.keep_on_top(now);
 
         if self.drawing && self.pen_awaiting_first_sample {
             // Wait for a position reported after the trail began.

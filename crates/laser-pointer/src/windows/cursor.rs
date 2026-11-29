@@ -14,15 +14,37 @@ use std::fs;
 use std::path::PathBuf;
 
 use windows::Win32::UI::WindowsAndMessaging::{
-    CopyIcon, CreateIconFromResourceEx, GetSystemMetrics, HCURSOR, LR_DEFAULTSIZE, OCR_CROSS,
-    OCR_HAND, OCR_IBEAM, OCR_NORMAL, SM_CXCURSOR, SPI_SETCURSORS, SPIF_SENDCHANGE, SetSystemCursor,
-    SystemParametersInfoW,
+    CopyIcon, CreateIconFromResourceEx, GetSystemMetrics, HCURSOR, LR_DEFAULTSIZE, OCR_APPSTARTING,
+    OCR_CROSS, OCR_HAND, OCR_HELP, OCR_IBEAM, OCR_NO, OCR_NORMAL, OCR_SIZEALL, OCR_SIZENESW,
+    OCR_SIZENS, OCR_SIZENWSE, OCR_SIZEWE, OCR_UP, OCR_WAIT, SM_CXCURSOR, SPI_SETCURSORS,
+    SPIF_SENDCHANGE, SYSTEM_CURSOR_ID, SetSystemCursor, SystemParametersInfoW,
 };
 
 const CURSOR_FILE: &[u8] = include_bytes!("../../assets/laser_pen.cur");
 
 /// The format version every icon and cursor resource since Windows 3.0 carries.
 const RESOURCE_VERSION: u32 = 0x0003_0000;
+
+/// Every shape Windows lets be changed. The pointer takes whichever one the window under
+/// it asks for, a window edge or a busy program as much as text or a link, and any left
+/// out would show the ordinary pointer there. A program that draws a pointer of its own
+/// still shows that one: there is nothing to change it with from outside.
+const SHAPES: [SYSTEM_CURSOR_ID; 14] = [
+    OCR_NORMAL,
+    OCR_IBEAM,
+    OCR_CROSS,
+    OCR_HAND,
+    OCR_APPSTARTING,
+    OCR_WAIT,
+    OCR_NO,
+    OCR_HELP,
+    OCR_UP,
+    OCR_SIZEALL,
+    OCR_SIZENESW,
+    OCR_SIZENS,
+    OCR_SIZENWSE,
+    OCR_SIZEWE,
+];
 
 pub struct DrawingCursor {
     cursor: Option<HCURSOR>,
@@ -75,9 +97,7 @@ impl DrawingCursor {
         // without a marker is the stuck pointer this is here to prevent.
         let _ = fs::write(marker(), b"");
 
-        // The shapes a pointer is most likely to have while a trail is drawn; the rest
-        // are left alone.
-        for shape in [OCR_NORMAL, OCR_IBEAM, OCR_CROSS, OCR_HAND] {
+        for shape in SHAPES {
             // SAFETY: `cursor` is a cursor this value created and never destroys. The
             // system takes ownership of the cursor it is handed, so each shape gets a
             // copy of its own.
