@@ -2,10 +2,10 @@
   <!-- Stagehand's logo: a hand reaching in from the corner to help. -->
   <defs>
     <clipPath id="tile">
-      <rect width="160" height="160" rx="36"/>
+      <rect width="160" height="160" rx="48"/>
     </clipPath>
   </defs>
-  <rect width="160" height="160" rx="36" fill="#5b5fc7"/>
+  <rect width="160" height="160" rx="48" fill="#5b5fc7"/>
   <g clip-path="url(#tile)">
     <g transform="translate(-2 -6) rotate(-38 80 80)" fill="#ffffff">
       <!-- The arm, a little wider at the top than at the wrist. -->

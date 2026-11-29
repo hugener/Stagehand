@@ -5,10 +5,10 @@
   -->
   <defs>
     <clipPath id="tile">
-      <rect width="160" height="160" rx="32"/>
+      <rect width="160" height="160" rx="44"/>
     </clipPath>
   </defs>
-  <rect width="160" height="160" rx="32" fill="#5b5fc7"/>
+  <rect width="160" height="160" rx="44" fill="#5b5fc7"/>
   <g clip-path="url(#tile)">
     <g transform="translate(-4 -8) rotate(-38 80 80) translate(80 80) scale(1.22) translate(-80 -84)" fill="#ffffff">
       <path d="M58 -70 L102 -70 L100 56 L60 56 Z"/>
