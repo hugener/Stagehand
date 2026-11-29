@@ -106,6 +106,18 @@ try {
         $bitmap.Dispose()
     }
 
+    # The app's logo at the sizes the taskbar, the Start menu and Alt+Tab ask for. The
+    # 44 x 44 one alone gets scaled, and is shown on a square plate of colour: the
+    # unplated ones are shown as they are, rounded corners and all. Light ones are for
+    # a light taskbar, which the logo looks the same on.
+    foreach ($size in 16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 256) {
+        $bitmap = Sized $size
+        foreach ($form in '', '_altform-unplated', '_altform-lightunplated') {
+            $bitmap.Save((Join-Path $packageAssets "Square44x44Logo.targetsize-$size$form.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+        }
+        $bitmap.Dispose()
+    }
+
     # The icon of the program: one file holding a picture for each size Windows asks for.
     $sizes = 16, 20, 24, 32, 40, 48, 64, 128, 256
     $pictures = foreach ($size in $sizes) { $bitmap = Sized $size; , (PngBytes $bitmap); $bitmap.Dispose() }

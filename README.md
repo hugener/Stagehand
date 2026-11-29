@@ -45,7 +45,7 @@ packaging\build-msix.ps1
 ```
 
 builds `target\msix\Stagehand_<version>_<architecture>.msix` from the manifest and logos
-in `packaging`. It needs the Windows SDK for `makeappx.exe`.
+in `packaging`. It needs the Windows SDK for `makeappx.exe` and `makepri.exe`.
 
 - **For a Store release**, pass the identity Partner Center shows under Product identity:
   `-IdentityName`, `-Publisher` and `-PublisherDisplayName`. The package is not signed;

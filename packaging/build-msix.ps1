@@ -135,6 +135,20 @@ $makeAppx = Get-ChildItem $kits -Directory -Filter '10.*' -ErrorAction Ignore |
     Where-Object { Test-Path $_ } |
     Select-Object -First 1
 if (-not $makeAppx) { throw "makeappx.exe was not found under $kits. Install the Windows SDK." }
+$makePri = Join-Path (Split-Path $makeAppx -Parent) 'makepri.exe'
+if (-not (Test-Path $makePri)) { throw "makepri.exe was not found next to $makeAppx." }
+
+# An index of the logos, without which Windows only knows the files the manifest names
+# and not the versions of each at other sizes and for the taskbar, which it then makes
+# by scaling and puts on a plate of colour.
+$priConfig = Join-Path $output "priconfig-$Architecture.xml"
+& $makePri createconfig /cf $priConfig /dq en-US /pv 10.0.0 /o | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Making the resource index configuration failed.' }
+& $makePri new /pr $layout /cf $priConfig /mn (Join-Path $layout 'AppxManifest.xml') /of (Join-Path $layout 'resources.pri') /o | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    & $makePri new /pr $layout /cf $priConfig /mn (Join-Path $layout 'AppxManifest.xml') /of (Join-Path $layout 'resources.pri') /o
+    throw 'Making the resource index failed.'
+}
 
 $package = Join-Path $output "Stagehand_${Version}_$Architecture.msix"
 & $makeAppx pack /d $layout /p $package /o | Out-Null
