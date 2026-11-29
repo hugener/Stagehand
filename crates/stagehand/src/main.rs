@@ -64,8 +64,7 @@ fn restarted_from() -> Option<u32> {
 
 /// Whether the settings say to run as administrator and this instance does not.
 fn wants_elevation() -> bool {
-    // A package is started by Windows on its own terms.
-    if package::is_packaged() || rights::elevation() != Elevation::Available {
+    if !app::can_run_as_administrator() || rights::elevation() != Elevation::Available {
         return false;
     }
     paths::config_dir()
@@ -93,6 +92,13 @@ fn run() -> Result<(), Box<dyn Error>> {
         || std::env::args()
             .skip(1)
             .any(|argument| argument == autostart::BACKGROUND_ARG);
+
+    // The package's own start at sign-in stands behind the task that starts Stagehand
+    // as administrator, for when an update has left that task nothing to start. When
+    // it has not, this start leaves it to the task, before it could get in its way.
+    if at_sign_in && autostart::backstop_stands_down() {
+        return Ok(());
+    }
 
     // An instance that was started again to change its rights takes over from the one
     // that started it, which is on its way out.
@@ -149,8 +155,13 @@ fn run() -> Result<(), Box<dyn Error>> {
     // Decides whether the laser pointer works over programs run as administrator.
     if let (Some(ui_access), Some(trust)) = (rights::has_ui_access(), rights::trust_level()) {
         log::info!(
-            "running {} UI Access, from {}, with rights that are {trust}",
+            "running {} UI Access, {} a package, from {}, with rights that are {trust}",
             if ui_access { "with" } else { "without" },
+            if package::is_packaged() {
+                "in"
+            } else {
+                "outside"
+            },
             std::env::current_exe()
                 .map_or_else(|_| "?".to_owned(), |path| path.display().to_string()),
         );

@@ -22,6 +22,7 @@ use windows::Win32::UI::Shell::{
     FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX86, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
 };
 use windows::core::BSTR;
+use windows_registry::CURRENT_USER;
 
 use crate::autostart::BACKGROUND_ARG;
 use crate::rights;
@@ -99,21 +100,75 @@ pub fn register(executable: &Path) -> io::Result<()> {
             &none,
         )
     }
-    .map(drop)
-    .map_err(refusal)
+    .map_err(refusal)?;
+    // Not something to fail over: without it, the worst is a question too many.
+    let _ = RECORD.write(&executable.display().to_string());
+    Ok(())
 }
 
 /// Removes the task, if it is there. Takes the rights of an administrator.
 pub fn remove() -> io::Result<()> {
     if !exists()? {
+        let _ = RECORD.remove();
         return Ok(());
     }
     let root = Root::open()?;
     // SAFETY: the folder is a live interface and the name a valid string.
     match unsafe { root.folder.DeleteTask(&task_name(), 0) } {
-        Ok(()) => Ok(()),
-        Err(error) if error.code() == ERROR_FILE_NOT_FOUND.to_hresult() => Ok(()),
-        Err(error) => Err(refusal(error)),
+        Ok(()) => {}
+        Err(error) if error.code() == ERROR_FILE_NOT_FOUND.to_hresult() => {}
+        Err(error) => return Err(refusal(error)),
+    }
+    let _ = RECORD.remove();
+    Ok(())
+}
+
+/// Whether the task is there and starts `executable`. Can be told without an
+/// administrator's rights, which reading the task itself would take: what the task
+/// starts is noted down where the user can read it whenever the task is made.
+///
+/// The note is only ever trusted to save a question, never to start anything.
+pub fn starts(executable: &Path) -> bool {
+    RECORD
+        .read()
+        .is_some_and(|recorded| Path::new(&recorded) == executable)
+        && exists().unwrap_or(false)
+}
+
+/// What the task was last made to start.
+const RECORD: Record = Record {
+    key: r"Software\Stagehand",
+    name: "SignInTaskCommand",
+};
+
+struct Record {
+    key: &'static str,
+    name: &'static str,
+}
+
+impl Record {
+    fn read(&self) -> Option<String> {
+        CURRENT_USER
+            .open(self.key)
+            .and_then(|key| key.get_string(self.name))
+            .ok()
+    }
+
+    fn write(&self, value: &str) -> io::Result<()> {
+        CURRENT_USER
+            .create(self.key)
+            .and_then(|key| key.set_string(self.name, value))
+            .map_err(io::Error::from)
+    }
+
+    fn remove(&self) -> io::Result<()> {
+        if self.read().is_none() {
+            return Ok(());
+        }
+        CURRENT_USER
+            .create(self.key)
+            .and_then(|key| key.remove_value(self.name))
+            .map_err(io::Error::from)
     }
 }
 
@@ -289,6 +344,27 @@ mod tests {
         // A folder whose name only begins like Program Files' is not under it.
         let lookalike = program_files.with_file_name("Program Files Lookalike\\x.exe");
         assert!(!is_protected(&lookalike));
+    }
+
+    #[test]
+    fn a_record_can_be_written_read_and_removed() {
+        let record = Record {
+            // Not under the key other tests remove while this one may be running.
+            key: r"Software\Stagehand.Tests.SignInTask",
+            name: "Command",
+        };
+        record.remove().unwrap();
+        assert_eq!(record.read(), None);
+        record
+            .write(r"C:\Program Files\Stagehand\stagehand.exe")
+            .unwrap();
+        assert_eq!(
+            record.read().as_deref(),
+            Some(r"C:\Program Files\Stagehand\stagehand.exe")
+        );
+        record.remove().unwrap();
+        assert_eq!(record.read(), None);
+        let _ = CURRENT_USER.remove_tree(r"Software\Stagehand.Tests.SignInTask");
     }
 
     #[test]

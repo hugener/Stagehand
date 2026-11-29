@@ -30,6 +30,9 @@ pub enum Rights {
     Administrator,
 }
 
+/// Whether Stagehand starts at sign-in. For a package that is what Windows says of its
+/// startup task, which the user can switch in Windows' own settings: behind the task
+/// that starts it as administrator, the startup task is kept on, so the two agree.
 pub fn is_enabled() -> bool {
     if package::is_packaged() {
         package::startup_task_enabled()
@@ -38,15 +41,40 @@ pub fn is_enabled() -> bool {
     }
 }
 
-/// Whether Stagehand is started at sign-in with the rights of an administrator.
+/// Whether this copy of Stagehand is a package that leaves the sign-in task alone,
+/// which belongs to a copy outside a package if to any.
+fn task_out_of_bounds() -> bool {
+    package::is_packaged() && !package::may_elevate()
+}
+
+/// Whether Stagehand is started at sign-in with the rights of an administrator. For a
+/// package, only by a task it made itself for the program as it is now: one left from
+/// a package since removed, or from before an update, is not.
 pub fn starts_as_administrator() -> bool {
-    !package::is_packaged() && sign_in_task::exists().unwrap_or(false)
+    if task_out_of_bounds() {
+        return false;
+    }
+    if package::is_packaged() {
+        return std::env::current_exe().is_ok_and(|executable| sign_in_task::starts(&executable));
+    }
+    sign_in_task::exists().unwrap_or(false)
+}
+
+/// For a package started as administrator: removes a task to start it at sign-in that
+/// Windows' own setting says not to have, because the user switched Stagehand off
+/// there, or because it was left from a package since removed. Without this, Stagehand
+/// would go on starting at sign-in, unseen in Windows' list of what does.
+pub fn follow_windows_setting() -> io::Result<()> {
+    if !package::may_elevate() || package::startup_task_enabled() {
+        return Ok(());
+    }
+    sign_in_task::remove()
 }
 
 /// Whether this copy of Stagehand may be started as administrator at sign-in: only
-/// from where nobody but an administrator can replace it.
+/// from where nobody but an administrator can replace it. An installed package is.
 pub fn can_start_as_administrator() -> bool {
-    !package::is_packaged()
+    !task_out_of_bounds()
         && std::env::current_exe().is_ok_and(|executable| sign_in_task::is_protected(&executable))
 }
 
@@ -76,27 +104,64 @@ pub fn change_arguments(enabled: bool) -> Vec<String> {
 
 /// Switches starting at sign-in on or off. Switching it on registers the executable
 /// that is running now, so calling it again after the app has moved repairs the entry.
-/// `rights` does not matter to a package, which Windows starts on its own terms.
+/// A package starts with ordinary rights from its own startup task, which Windows
+/// starts on the package's terms.
 pub fn set_enabled(enabled: bool, rights: Rights) -> io::Result<()> {
-    if package::is_packaged() {
+    if task_out_of_bounds() {
         return package::set_startup_task_enabled(enabled);
     }
-    let entry = RunEntry::CURRENT_USER;
     match (enabled, rights) {
         (false, _) => {
-            entry.remove()?;
+            set_ordinary(false)?;
             sign_in_task::remove()
         }
         // The task goes first: if it cannot, Stagehand is still started at sign-in,
         // once, with the rights it had.
         (true, Rights::Ordinary) => {
             sign_in_task::remove()?;
-            entry.write(&command_line(&std::env::current_exe()?))
+            set_ordinary(true)
+        }
+        (true, Rights::Administrator) if package::is_packaged() => {
+            // The package's own startup task is on behind the task: an update moves the
+            // package to a folder of the new version, and the task then has nothing to
+            // start. See `backstop_stands_down`. It goes first, because Windows may
+            // refuse it, when the user switched Stagehand off in Windows' settings,
+            // and then nothing is to start at sign-in at all.
+            set_ordinary(true)?;
+            sign_in_task::register(&std::env::current_exe()?)
         }
         (true, Rights::Administrator) => {
             sign_in_task::register(&std::env::current_exe()?)?;
-            entry.remove()
+            set_ordinary(false)
         }
+    }
+}
+
+/// Whether this start, by the package's own startup task at sign-in, is the backstop
+/// for the task that starts Stagehand as administrator, and that task is there and
+/// starts this very program. The task's start is then the one that counts, and this
+/// one must not so much as take the single-instance slot from it.
+pub fn backstop_stands_down() -> bool {
+    package::may_elevate()
+        && crate::rights::elevation() != crate::rights::Elevation::Elevated
+        && std::env::current_exe().is_ok_and(|executable| sign_in_task::starts(&executable))
+}
+
+/// Starting at sign-in with ordinary rights, on or off.
+fn set_ordinary(enabled: bool) -> io::Result<()> {
+    if package::is_packaged() {
+        // Asking a task that is off to be off again would be a needless call, which
+        // could fail when Windows keeps the user's choice to itself.
+        if enabled || package::startup_task_enabled() {
+            return package::set_startup_task_enabled(enabled);
+        }
+        return Ok(());
+    }
+    let entry = RunEntry::CURRENT_USER;
+    if enabled {
+        entry.write(&command_line(&std::env::current_exe()?))
+    } else {
+        entry.remove()
     }
 }
 

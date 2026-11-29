@@ -61,7 +61,7 @@ fn elevation_from_type(elevation_type: u32) -> Elevation {
 /// `arguments`. Windows asks the user first; an error is what comes back when the
 /// answer is no. The caller is expected to stop once this has worked.
 pub fn restart_elevated(arguments: &[String]) -> io::Result<()> {
-    let executable = HSTRING::from(std::env::current_exe()?.as_os_str());
+    let executable = HSTRING::from(launch_target()?.as_os_str());
     let arguments = HSTRING::from(arguments.join(" "));
     // SAFETY: every string is nul-terminated and outlives the call.
     let result = unsafe {
@@ -87,7 +87,7 @@ pub fn restart_elevated(arguments: &[String]) -> io::Result<()> {
 /// waits for it to finish. Windows asks the user first; an error is what comes back
 /// when the answer is no, and when the program says it failed.
 pub fn run_elevated_and_wait(arguments: &[String]) -> io::Result<()> {
-    let executable = HSTRING::from(std::env::current_exe()?.as_os_str());
+    let executable = HSTRING::from(launch_target()?.as_os_str());
     let arguments = HSTRING::from(arguments.join(" "));
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -121,6 +121,15 @@ pub fn run_elevated_and_wait(arguments: &[String]) -> io::Result<()> {
         Err(io::Error::other(format!(
             "Stagehand run as administrator failed with code {code}"
         )))
+    }
+}
+
+/// What to start this program again by: the package's command when it runs from one,
+/// so the new process is in the package too, and otherwise the program itself.
+fn launch_target() -> io::Result<std::path::PathBuf> {
+    match crate::package::alias() {
+        Some(alias) => Ok(alias),
+        None => std::env::current_exe(),
     }
 }
 

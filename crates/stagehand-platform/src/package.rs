@@ -5,12 +5,15 @@
 //! through the package instead of directly: starting at sign-in is one of them.
 
 use std::io;
+use std::path::PathBuf;
 
 use windows::ApplicationModel::Activation::ActivationKind;
 use windows::ApplicationModel::{AppInstance, StartupTask, StartupTaskState};
-use windows::Win32::Foundation::APPMODEL_ERROR_NO_PACKAGE;
-use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
-use windows::core::h;
+use windows::Win32::Foundation::{APPMODEL_ERROR_NO_PACKAGE, ERROR_SUCCESS};
+use windows::Win32::Storage::Packaging::Appx::{
+    GetCurrentPackageFamilyName, GetCurrentPackageFullName,
+};
+use windows::core::{PWSTR, h};
 
 /// The startup task declared in the package manifest. The two have to match.
 const STARTUP_TASK_ID: &windows::core::HSTRING = h!("StagehandStartup");
@@ -30,6 +33,55 @@ pub fn started_at_sign_in() -> bool {
         && AppInstance::GetActivatedEventArgs()
             .and_then(|arguments| arguments.Kind())
             .is_ok_and(|kind| kind == ActivationKind::StartupTask)
+}
+
+/// Whether this build lets a package run as administrator, which the package then has
+/// to declare.
+pub fn may_elevate() -> bool {
+    is_packaged() && cfg!(feature = "package-elevation")
+}
+
+/// The command this package can be started by, when it has one: a start by its path
+/// may leave out the package, and with it where the settings are kept. The one in the
+/// package's own folder, so that it is this package's and no other's.
+pub fn alias() -> Option<PathBuf> {
+    if !may_elevate() {
+        return None;
+    }
+    let alias = PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
+        .join(r"Microsoft\WindowsApps")
+        .join(family_name()?)
+        .join(ALIAS);
+    // Not a file but a link to the package, which cannot be followed from outside it.
+    std::fs::symlink_metadata(&alias).is_ok().then_some(alias)
+}
+
+/// The command declared in the package manifest, when it declares one.
+const ALIAS: &str = "stagehand.exe";
+
+fn family_name() -> Option<String> {
+    let mut buffer = [0u16; 256];
+    let mut length = buffer.len() as u32;
+    // SAFETY: the buffer is as long as the call is told it is.
+    let result =
+        unsafe { GetCurrentPackageFamilyName(&mut length, Some(PWSTR(buffer.as_mut_ptr()))) };
+    if result != ERROR_SUCCESS {
+        return None;
+    }
+    // The length counts the nul at the end.
+    let length = (length as usize).saturating_sub(1).min(buffer.len());
+    String::from_utf16(&buffer[..length]).ok()
+}
+
+/// Whether this is a package's program started by its path, outside the package: it
+/// then has none of the package's settings, and is not what the package would do.
+pub fn started_outside_package() -> bool {
+    !is_packaged()
+        && std::env::current_exe().is_ok_and(|path| {
+            path.to_string_lossy()
+                .to_lowercase()
+                .contains(r"\windowsapps\")
+        })
 }
 
 fn startup_task() -> io::Result<StartupTask> {

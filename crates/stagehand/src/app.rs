@@ -106,11 +106,31 @@ fn sign_in_rights(run_as_administrator: bool) -> autostart::Rights {
     }
 }
 
+/// Whether "Run as administrator" is offered: not to an account without those rights,
+/// and not from a package, unless this build is for one that may ask for them.
+pub fn can_run_as_administrator() -> bool {
+    (!package::is_packaged() || package::may_elevate())
+        && rights::elevation() != Elevation::Unavailable
+}
+
 /// Points starting at sign-in, when it is on, at this program and the rights it is to
 /// run with. The app may have been moved or updated since it was registered, or the
-/// rights changed. A package is started by its own name, which does not change.
+/// rights changed.
 fn refresh_sign_in(run_as_administrator: bool) {
-    if package::is_packaged() || !autostart::is_enabled() {
+    // A package's program started by its path has none of the package's settings to go
+    // by, so whatever it did here would be wrong.
+    if package::started_outside_package() {
+        log::warn!(
+            "started from a package's folder but outside the package, so starting at sign-in is left as it is"
+        );
+        return;
+    }
+    if rights::elevation() == Elevation::Elevated
+        && let Err(error) = autostart::follow_windows_setting()
+    {
+        log::error!("could not remove starting as administrator at sign-in: {error}");
+    }
+    if !autostart::is_enabled() {
         return;
     }
     // Starting as administrator can be neither changed nor taken away without those
@@ -119,6 +139,14 @@ fn refresh_sign_in(run_as_administrator: bool) {
         return;
     }
     let rights = sign_in_rights(run_as_administrator);
+    // A package started with ordinary rights is started by its own name, which does
+    // not change, so there is nothing to repair.
+    if package::is_packaged()
+        && rights == autostart::Rights::Ordinary
+        && !autostart::starts_as_administrator()
+    {
+        return;
+    }
     if run_as_administrator
         && rights == autostart::Rights::Ordinary
         && rights::elevation() == Elevation::Elevated
@@ -280,11 +308,7 @@ impl App {
         let window = SettingsWindow::new()?;
         window.set_version(env!("CARGO_PKG_VERSION").into());
         window.set_start_at_login(autostart::is_enabled());
-        // A package cannot be started again with more rights, and an account that is
-        // not an administrator's has none to start it with.
-        window.set_can_run_as_administrator(
-            !package::is_packaged() && rights::elevation() != Elevation::Unavailable,
-        );
+        window.set_can_run_as_administrator(can_run_as_administrator());
         window.set_run_as_administrator(self.settings.borrow().run_as_administrator());
         window.set_plugins(self.plugin_entries());
 

@@ -7,6 +7,11 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# Lets a package start as administrator at sign-in. See stagehand's feature of the
+# same name.
+package-elevation = []
+
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
     "ApplicationModel",
