@@ -1,15 +1,17 @@
 <#
 .SYNOPSIS
-    Builds a package of Stagehand that offers "Run as administrator", for trying on one
-    machine whether a package can start with those rights at sign-in.
+    Builds a signed package of Stagehand to install on one machine, for trying what the
+    package does as it would come from the Store: "Run as administrator" and starting
+    that way at sign-in, and what an update does to that.
 
 .DESCRIPTION
     A package from the Store is installed under Program Files\WindowsApps, where only an
     administrator can change it. With the allowElevation capability it may ask for an
-    administrator's rights, and Stagehand can then have a scheduled task start it with
-    them at sign-in, as it does outside a package.
+    administrator's rights, and Stagehand then has a scheduled task start it with them
+    at sign-in. A package registered from a folder with build-msix.ps1 -Register is not
+    installed there, so it cannot show this.
 
-    This builds such a package with build-msix.ps1 -AllowElevation, signs it with the
+    This builds the package with build-msix.ps1, signs it with the
     certificate build-ui-access-test.ps1 makes (made here too when it is not there yet),
     and puts it in target\elevation-test\<architecture> together with the public half of
     the certificate and install-elevation-test.ps1, which is what is run on the machine
@@ -52,7 +54,7 @@ if (-not $Architecture) { $Architecture = $hostArchitecture }
 
 $packaging = @{
     Architecture         = $Architecture
-    AllowElevation       = $true
+    DisplayName          = 'Stagehand Elevation Test'
     IdentityName         = 'Stagehand.ElevationTest'
     Publisher            = $subject
     PublisherDisplayName = 'Stagehand Elevation Test'

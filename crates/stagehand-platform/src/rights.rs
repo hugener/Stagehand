@@ -127,10 +127,17 @@ pub fn run_elevated_and_wait(arguments: &[String]) -> io::Result<()> {
 /// What to start this program again by: the package's command when it runs from one,
 /// so the new process is in the package too, and otherwise the program itself.
 fn launch_target() -> io::Result<std::path::PathBuf> {
-    match crate::package::alias() {
-        Some(alias) => Ok(alias),
-        None => std::env::current_exe(),
+    if !crate::package::is_packaged() {
+        return std::env::current_exe();
     }
+    // Started by its path, a package's program would run outside the package, with
+    // none of its settings, and could take another copy's start at sign-in for its own.
+    crate::package::alias().ok_or_else(|| {
+        io::Error::other(
+            "the package's command is not there to start Stagehand again by; it may be \
+             switched off under Settings > Apps > Advanced app settings > App execution aliases",
+        )
+    })
 }
 
 /// Whether this process has UI Access, which lets it see and hold back input over the

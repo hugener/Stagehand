@@ -27,7 +27,7 @@ cargo run -p stagehand
 
 Starting Stagehand opens its settings. Starting it again while it is running brings the
 settings back to the front. `--background` starts it in the tray without opening them.
- are kept in `%APPDATA%\Stagehand\settings.json` and the log in
+They are kept in `%APPDATA%\Stagehand\settings.json` and the log in
 `%LOCALAPPDATA%\Stagehand\logs`.
 
 Stagehand starts at sign-in from the `Run` registry key. With "Run as administrator" on
@@ -57,8 +57,31 @@ in `packaging`. It needs the Windows SDK for `makeappx.exe`.
 
 Packaged, Stagehand starts at sign-in through the package's startup task instead of the
 `Run` registry key, and Windows keeps its settings and log in the package's own folder
-under `%LOCALAPPDATA%\Packages`. The first time a window is shared, Windows asks whether
-Stagehand may capture without its yellow outline.
+under `%LOCALAPPDATA%\Packages`, unless a copy outside a package made the folders
+first, which the package then shares. The first time a window is shared, Windows asks
+whether Stagehand may capture without its yellow outline.
+
+The package declares the restricted capability `allowElevation`, for "Run as
+administrator". Partner Center asks why when a submission declares it; what to say:
+
+> Stagehand's laser pointer draws over the screen with the pen or mouse during
+> presentations. Windows does not deliver pen and mouse input over windows of programs
+> running as administrator, such as Task Manager, to programs with fewer rights, so
+> without running as administrator it cannot draw there. Running as administrator is
+> off by default; the user switches it on in Stagehand's settings, and Windows asks for
+> consent when Stagehand is started with those rights.
+
+With "Run as administrator" on, the package starts at sign-in from a scheduled task
+named `Stagehand at sign-in for <user> (<package family name>)`, which Windows starts with those
+rights without asking, and its own startup task stays on behind it: after an update
+that task has nothing to start, and the startup task then asks once and repairs it.
+Switching Stagehand off under Settings > Apps > Startup removes the task the next time
+it runs as administrator.
+
+`packaging\build-elevation-test.ps1` builds a package signed with a test certificate, to
+install on one machine with the `install-elevation-test.ps1` it comes with and see this
+as it would come from the Store. A package registered with `-Register` cannot: it is
+not installed under Program Files\WindowsApps.
 
 ## Releasing
 

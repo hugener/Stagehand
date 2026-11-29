@@ -102,14 +102,14 @@ pub fn register(executable: &Path) -> io::Result<()> {
     }
     .map_err(refusal)?;
     // Not something to fail over: without it, the worst is a question too many.
-    let _ = RECORD.write(&executable.display().to_string());
+    let _ = record().write(&executable.display().to_string());
     Ok(())
 }
 
 /// Removes the task, if it is there. Takes the rights of an administrator.
 pub fn remove() -> io::Result<()> {
     if !exists()? {
-        let _ = RECORD.remove();
+        let _ = record().remove();
         return Ok(());
     }
     let root = Root::open()?;
@@ -119,7 +119,7 @@ pub fn remove() -> io::Result<()> {
         Err(error) if error.code() == ERROR_FILE_NOT_FOUND.to_hresult() => {}
         Err(error) => return Err(refusal(error)),
     }
-    let _ = RECORD.remove();
+    let _ = record().remove();
     Ok(())
 }
 
@@ -129,35 +129,40 @@ pub fn remove() -> io::Result<()> {
 ///
 /// The note is only ever trusted to save a question, never to start anything.
 pub fn starts(executable: &Path) -> bool {
-    RECORD
+    record()
         .read()
         .is_some_and(|recorded| Path::new(&recorded) == executable)
         && exists().unwrap_or(false)
 }
 
-/// What the task was last made to start.
-const RECORD: Record = Record {
-    key: r"Software\Stagehand",
-    name: "SignInTaskCommand",
-};
+/// What the task was last made to start, kept apart for each package as the task is.
+fn record() -> Record {
+    Record {
+        key: r"Software\Stagehand".to_owned(),
+        name: match crate::package::family_name() {
+            Some(family) => format!("SignInTaskCommand ({family})"),
+            None => "SignInTaskCommand".to_owned(),
+        },
+    }
+}
 
 struct Record {
-    key: &'static str,
-    name: &'static str,
+    key: String,
+    name: String,
 }
 
 impl Record {
     fn read(&self) -> Option<String> {
         CURRENT_USER
-            .open(self.key)
-            .and_then(|key| key.get_string(self.name))
+            .open(self.key.as_str())
+            .and_then(|key| key.get_string(self.name.as_str()))
             .ok()
     }
 
     fn write(&self, value: &str) -> io::Result<()> {
         CURRENT_USER
-            .create(self.key)
-            .and_then(|key| key.set_string(self.name, value))
+            .create(self.key.as_str())
+            .and_then(|key| key.set_string(self.name.as_str(), value))
             .map_err(io::Error::from)
     }
 
@@ -166,16 +171,21 @@ impl Record {
             return Ok(());
         }
         CURRENT_USER
-            .create(self.key)
-            .and_then(|key| key.remove_value(self.name))
+            .create(self.key.as_str())
+            .and_then(|key| key.remove_value(self.name.as_str()))
             .map_err(io::Error::from)
     }
 }
 
-/// Tasks share one list for the whole machine, so each user who has one gets their own.
+/// Tasks share one list for the whole machine, so each user who has one gets their own,
+/// and so does each package: a copy from the Store, a test package and one from
+/// elsewhere may all be there, and none may take another's task for its own.
 fn task_name() -> BSTR {
     let user = std::env::var("USERNAME").unwrap_or_else(|_| "this user".to_owned());
-    BSTR::from(format!("Stagehand at sign-in for {user}"))
+    BSTR::from(match crate::package::family_name() {
+        Some(family) => format!("Stagehand at sign-in for {user} ({family})"),
+        None => format!("Stagehand at sign-in for {user}"),
+    })
 }
 
 fn refusal(error: windows::core::Error) -> io::Error {
@@ -350,8 +360,8 @@ mod tests {
     fn a_record_can_be_written_read_and_removed() {
         let record = Record {
             // Not under the key other tests remove while this one may be running.
-            key: r"Software\Stagehand.Tests.SignInTask",
-            name: "Command",
+            key: r"Software\Stagehand.Tests.SignInTask".to_owned(),
+            name: "Command".to_owned(),
         };
         record.remove().unwrap();
         assert_eq!(record.read(), None);

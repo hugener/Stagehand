@@ -24,9 +24,6 @@ slint.workspace = true
 # and installed under Program Files, so this is off for ordinary builds. See
 # packaging/build-ui-access-test.ps1.
 ui-access = []
-# Offers "Run as administrator" in a package as well, which then has to declare the
-# allowElevation capability. See packaging/build-elevation-test.ps1.
-package-elevation = ["stagehand-platform/package-elevation"]
 
 [build-dependencies]
 slint-build.workspace = true

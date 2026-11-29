@@ -79,6 +79,12 @@ fn wants_elevation() -> bool {
 fn run() -> Result<(), Box<dyn Error>> {
     // Started as administrator by another instance only to change starting at sign-in.
     if let Some(enabled) = autostart::requested_change() {
+        // Outside its package it would change another copy's start at sign-in.
+        if package::started_outside_package() {
+            return Err(
+                "started outside its package, so starting at sign-in is left as it is".into(),
+            );
+        }
         return Ok(autostart::set_enabled(
             enabled,
             autostart::Rights::Ordinary,

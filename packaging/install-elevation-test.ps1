@@ -47,10 +47,13 @@ function Stop-Stagehand {
 
 if ($Remove) {
     Stop-Stagehand
+    # Only this package's task: the copy from the Store has one of its own.
+    foreach ($installed in Get-AppxPackage -Name $name) {
+        Get-ScheduledTask -TaskPath '\' -ErrorAction Ignore |
+            Where-Object TaskName -eq "Stagehand at sign-in for $env:USERNAME ($($installed.PackageFamilyName))" |
+            Unregister-ScheduledTask -Confirm:$false
+    }
     Get-AppxPackage -Name $name | Remove-AppxPackage
-    Get-ScheduledTask -TaskPath '\' -ErrorAction Ignore |
-        Where-Object TaskName -eq "Stagehand at sign-in for $env:USERNAME" |
-        Unregister-ScheduledTask -Confirm:$false
     Get-ChildItem Cert:\LocalMachine\Root |
         Where-Object Subject -eq $subject |
         Remove-Item

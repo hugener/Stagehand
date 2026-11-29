@@ -38,11 +38,10 @@
     previous registration. Remove it again with:
         Get-AppxPackage -Name <IdentityName> | Remove-AppxPackage
 
-.PARAMETER AllowElevation
-    Build a package that offers "Run as administrator": the package declares the
-    allowElevation capability, which the Store has to approve, and a command to start it
-    by, and the program is built with the package-elevation feature. For trying out
-    only, with build-elevation-test.ps1.
+.PARAMETER DisplayName
+    The name shown in the Start menu and in Windows' list of what starts at sign-in.
+    Defaults to Stagehand; a test package gets another, so it is not mistaken for the
+    one from the Store.
 
 .EXAMPLE
     packaging\build-msix.ps1 -Register
@@ -61,7 +60,7 @@ param(
     [string]$Version,
     [switch]$SkipBuild,
     [switch]$Register,
-    [switch]$AllowElevation
+    [string]$DisplayName = 'Stagehand'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -87,17 +86,11 @@ if (-not $Version) {
 $target = @{ x64 = 'x86_64-pc-windows-msvc'; arm64 = 'aarch64-pc-windows-msvc' }[$Architecture]
 $crossBuild = $Architecture -ne $hostArchitecture
 $releaseFolder = if ($crossBuild) { "target\$target\release" } else { 'target\release' }
-# The build that may ask for more rights gets a target folder of its own, so that it is
-# never packaged in place of the ordinary one.
-if ($AllowElevation) { $releaseFolder = "target\package-elevation\$target\release" }
 $executable = Join-Path $root "$releaseFolder\stagehand.exe"
 
 if (-not $SkipBuild) {
     $arguments = @('build', '--release', '--locked', '-p', 'stagehand')
-    if ($AllowElevation) {
-        $arguments += @('--features', 'package-elevation', '--target', $target, '--target-dir', 'target\package-elevation')
-    }
-    elseif ($crossBuild) { $arguments += @('--target', $target) }
+    if ($crossBuild) { $arguments += @('--target', $target) }
     Push-Location $root
     try {
         & cargo @arguments
@@ -124,34 +117,12 @@ $values = @{
     PublisherDisplayName = $PublisherDisplayName
     Version              = $Version
     Architecture         = $Architecture
+    DisplayName          = $DisplayName
 }
 foreach ($name in $values.Keys) {
     $manifest = $manifest.Replace("{{$name}}", [Security.SecurityElement]::Escape($values[$name]))
 }
 if ($manifest -match '\{\{\w+\}\}') { throw "The manifest still has a placeholder: $($Matches[0])" }
-if ($AllowElevation) {
-    $alias = @'
-        <!-- A command to start the package by, which keeps it in the package when it is started again as administrator. -->
-        <uap5:Extension Category="windows.appExecutionAlias" Executable="stagehand.exe" EntryPoint="Windows.FullTrustApplication">
-          <uap5:AppExecutionAlias>
-            <uap5:ExecutionAlias Alias="stagehand.exe" />
-          </uap5:AppExecutionAlias>
-        </uap5:Extension>
-      </Extensions>
-'@
-    $replacements = [ordered]@{
-        'IgnorableNamespaces="uap uap11 desktop rescap"' = 'xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"' + "`n  " + 'IgnorableNamespaces="uap uap5 uap11 desktop rescap"'
-        '      </Extensions>'                            = $alias.TrimEnd()
-        '    <rescap:Capability Name="runFullTrust" />'  = "    <rescap:Capability Name=`"runFullTrust`" />`n    <rescap:Capability Name=`"allowElevation`" />"
-        # Not to be mistaken in the Start menu for the one from the Store.
-        '<DisplayName>Stagehand</DisplayName>'           = '<DisplayName>Stagehand Elevation Test</DisplayName>'
-        'DisplayName="Stagehand"'                        = 'DisplayName="Stagehand Elevation Test"'
-    }
-    foreach ($old in $replacements.Keys) {
-        if (-not $manifest.Contains($old)) { throw "The manifest no longer has '$old' to add to." }
-        $manifest = $manifest.Replace($old, $replacements[$old])
-    }
-}
 # Without a byte order mark, which the packaging tool reads as part of the document.
 [IO.File]::WriteAllText((Join-Path $layout 'AppxManifest.xml'), $manifest, [Text.UTF8Encoding]::new($false))
 

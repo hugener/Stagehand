@@ -35,17 +35,11 @@ pub fn started_at_sign_in() -> bool {
             .is_ok_and(|kind| kind == ActivationKind::StartupTask)
 }
 
-/// Whether this build lets a package run as administrator, which the package then has
-/// to declare.
-pub fn may_elevate() -> bool {
-    is_packaged() && cfg!(feature = "package-elevation")
-}
-
 /// The command this package can be started by, when it has one: a start by its path
 /// may leave out the package, and with it where the settings are kept. The one in the
 /// package's own folder, so that it is this package's and no other's.
 pub fn alias() -> Option<PathBuf> {
-    if !may_elevate() {
+    if !is_packaged() {
         return None;
     }
     let alias = PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
@@ -59,7 +53,8 @@ pub fn alias() -> Option<PathBuf> {
 /// The command declared in the package manifest, when it declares one.
 const ALIAS: &str = "stagehand.exe";
 
-fn family_name() -> Option<String> {
+/// The name the package goes by whatever its version, when this runs from one.
+pub(crate) fn family_name() -> Option<String> {
     let mut buffer = [0u16; 256];
     let mut length = buffer.len() as u32;
     // SAFETY: the buffer is as long as the call is told it is.

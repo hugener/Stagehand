@@ -109,8 +109,7 @@ fn sign_in_rights(run_as_administrator: bool) -> autostart::Rights {
 /// Whether "Run as administrator" is offered: not to an account without those rights,
 /// and not from a package, unless this build is for one that may ask for them.
 pub fn can_run_as_administrator() -> bool {
-    (!package::is_packaged() || package::may_elevate())
-        && rights::elevation() != Elevation::Unavailable
+    rights::elevation() != Elevation::Unavailable
 }
 
 /// Points starting at sign-in, when it is on, at this program and the rights it is to
