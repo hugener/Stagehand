@@ -30,6 +30,14 @@ settings back to the front. `--background` starts it in the tray without opening
  are kept in `%APPDATA%\Stagehand\settings.json` and the log in
 `%LOCALAPPDATA%\Stagehand\logs`.
 
+Stagehand starts at sign-in from the `Run` registry key. With "Run as administrator" on
+as well, and `stagehand.exe` under Program Files, it uses a scheduled task named
+`Stagehand at sign-in for <user>` instead, which Windows starts with an administrator's
+rights without asking. Anywhere else any program could replace `stagehand.exe` and have
+those rights, so there Windows asks at sign-in as well. Switching either setting off
+removes the task again; when Stagehand is not running as administrator, Windows asks
+first.
+
 ## Packaging for the Microsoft Store
 
 ```

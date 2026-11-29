@@ -15,8 +15,19 @@ use crate::PluginInfo;
 /// the system.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
+    /// Start with the rights of an administrator. Windows keeps the mouse, the pen and
+    /// the keyboard over a program run as administrator from programs with fewer
+    /// rights, so the tools only work over such a program when this is on.
+    #[serde(default, skip_serializing_if = "is_false")]
+    run_as_administrator: bool,
     #[serde(default)]
     plugins: BTreeMap<String, PluginSettings>,
+}
+
+// The signature is the one serde asks for.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -31,6 +42,14 @@ pub struct PluginSettings {
 }
 
 impl Settings {
+    pub fn run_as_administrator(&self) -> bool {
+        self.run_as_administrator
+    }
+
+    pub fn set_run_as_administrator(&mut self, enabled: bool) {
+        self.run_as_administrator = enabled;
+    }
+
     pub fn plugin_enabled(&self, info: &PluginInfo) -> bool {
         self.plugins
             .get(info.id)

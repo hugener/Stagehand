@@ -8,10 +8,20 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::Arc;
 use std::thread;
 
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_OBJECT_0};
-use windows::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForSingleObject};
+use windows::Win32::Foundation::{CloseHandle, HLOCAL, LocalFree};
+use windows::Win32::Foundation::{
+    ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_OBJECT_0,
+};
+use windows::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
+use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+use windows::Win32::System::Threading::{
+    CreateEventW, INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, SetEvent, WaitForSingleObject,
+};
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 use windows::core::HSTRING;
+use windows::core::w;
 
 pub enum Instance {
     /// No other instance is running; this process is the one that stays.
@@ -25,7 +35,9 @@ pub struct PrimaryInstance {
 }
 
 pub struct SecondaryInstance {
-    event: OwnedHandle,
+    // `None` when the running instance has more rights than this one and Windows will
+    // not let it be spoken to.
+    event: Option<OwnedHandle>,
 }
 
 /// Claims the single instance slot for `app_id`, or finds out that it is taken.
@@ -34,9 +46,35 @@ pub struct SecondaryInstance {
 /// their own Stagehand.
 pub fn acquire(app_id: &str) -> io::Result<Instance> {
     let name = HSTRING::from(format!(r"Local\{app_id}.SingleInstance"));
-    // SAFETY: `name` is a valid, nul-terminated wide string that outlives the call, and
-    // the security attributes are allowed to be absent.
-    let handle = unsafe { CreateEventW(None, false, false, &name) }.map_err(io::Error::from)?;
+    // An instance run as administrator makes the slot out of reach of one that is not,
+    // unless it says otherwise: then a start from the Start menu could neither take
+    // the slot nor ask the running instance to come forward. So the slot is open to
+    // anyone signed in, at the level of an ordinary program. It is in the namespace of
+    // this sign-in session, which nobody else's programs see.
+    let descriptor = SecurityDescriptor::parse(w!("D:(A;;0x1F0003;;;AU)S:(ML;;NW;;;ME)"));
+    let attributes = descriptor.as_ref().map(|descriptor| SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: descriptor.0.0,
+        bInheritHandle: false.into(),
+    });
+    // SAFETY: `name` is a valid, nul-terminated wide string, and the attributes and the
+    // descriptor they point to, when there are any, outlive the call.
+    let handle = match unsafe {
+        CreateEventW(
+            attributes.as_ref().map(std::ptr::from_ref),
+            false,
+            false,
+            &name,
+        )
+    } {
+        Ok(handle) => handle,
+        // The slot is taken by an instance run as administrator by an older version,
+        // which one that is not may not touch. It is running all the same.
+        Err(error) if error.code() == ERROR_ACCESS_DENIED.to_hresult() => {
+            return Ok(Instance::Secondary(SecondaryInstance { event: None }));
+        }
+        Err(error) => return Err(error.into()),
+    };
     // SAFETY: reading the calling thread's last error has no preconditions. It still
     // holds the result of CreateEventW, which sets ERROR_ALREADY_EXISTS when it opened
     // an existing event instead of creating one.
@@ -46,7 +84,7 @@ pub fn acquire(app_id: &str) -> io::Result<Instance> {
     let event = unsafe { OwnedHandle::from_raw_handle(handle.0) };
 
     Ok(if already_exists {
-        Instance::Secondary(SecondaryInstance { event })
+        Instance::Secondary(SecondaryInstance { event: Some(event) })
     } else {
         Instance::Primary(PrimaryInstance {
             event: Arc::new(event),
@@ -86,8 +124,57 @@ impl SecondaryInstance {
         // window would only flash in the taskbar. Failing to is harmless.
         // SAFETY: the call takes no pointers and has no preconditions.
         let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
-        // SAFETY: `self.event` is an open event handle.
-        unsafe { SetEvent(raw(&self.event)) }.map_err(io::Error::from)
+        let Some(event) = &self.event else {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Stagehand is already running as administrator",
+            ));
+        };
+        // SAFETY: `event` is an open event handle.
+        unsafe { SetEvent(raw(event)) }.map_err(io::Error::from)
+    }
+}
+
+/// Waits for the process `process_id` to end, for at most `timeout`. Returns at once
+/// when there is no such process.
+pub fn wait_for_exit(process_id: u32, timeout: std::time::Duration) {
+    // SAFETY: asks only to wait for the process.
+    let Ok(process) = (unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, process_id) }) else {
+        return;
+    };
+    let milliseconds = u32::try_from(timeout.as_millis()).unwrap_or(INFINITE - 1);
+    // SAFETY: `process` was opened just above and is closed once, after the wait.
+    unsafe {
+        WaitForSingleObject(process, milliseconds);
+        let _ = CloseHandle(process);
+    }
+}
+
+/// A security descriptor made from its text form, freed when dropped.
+struct SecurityDescriptor(PSECURITY_DESCRIPTOR);
+
+impl SecurityDescriptor {
+    fn parse(text: windows::core::PCWSTR) -> Option<Self> {
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        // SAFETY: the text is a nul-terminated constant and `descriptor` a valid place
+        // for the result, which is freed in `drop`.
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                text,
+                SDDL_REVISION_1,
+                &raw mut descriptor,
+                None,
+            )
+        }
+        .ok()?;
+        Some(Self(descriptor))
+    }
+}
+
+impl Drop for SecurityDescriptor {
+    fn drop(&mut self) {
+        // SAFETY: the memory was allocated by the conversion above and is freed once.
+        let _ = unsafe { LocalFree(Some(HLOCAL(self.0.0))) };
     }
 }
 
@@ -147,6 +234,13 @@ mod tests {
         drop(second);
 
         assert!(receiver.recv_timeout(Duration::from_millis(200)).is_err());
+    }
+
+    #[test]
+    fn waiting_for_a_process_that_is_not_there_returns_at_once() {
+        let started = std::time::Instant::now();
+        wait_for_exit(u32::MAX - 3, Duration::from_secs(10));
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     #[test]

@@ -3,13 +3,15 @@
 //! On Windows this is the per-user `Run` registry key, or the package's startup task when
 //! Stagehand runs from an installed package: Windows does not honour `Run` entries
 //! written by packaged apps, and the user manages a startup task in Windows' own settings.
+//! Stagehand run as administrator, and not from a package, is started by a scheduled
+//! task instead, which Windows starts with those rights without asking.
 
 use std::io;
 use std::path::Path;
 
 use windows_registry::CURRENT_USER;
 
-use crate::package;
+use crate::{package, sign_in_task};
 
 /// Passed on the command line when the system starts Stagehand at sign-in, so that it
 /// comes up in the background without opening the settings window.
@@ -18,25 +20,83 @@ pub const BACKGROUND_ARG: &str = "--background";
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const VALUE_NAME: &str = "Stagehand";
 
+/// The rights Stagehand is started with at sign-in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rights {
+    /// Those of an ordinary program, from the `Run` key.
+    Ordinary,
+    /// Those of an administrator, from a scheduled task. Only a process with those
+    /// rights itself can set this up, change it or take it away.
+    Administrator,
+}
+
 pub fn is_enabled() -> bool {
     if package::is_packaged() {
         package::startup_task_enabled()
     } else {
-        RunEntry::CURRENT_USER.exists()
+        RunEntry::CURRENT_USER.exists() || starts_as_administrator()
     }
+}
+
+/// Whether Stagehand is started at sign-in with the rights of an administrator.
+pub fn starts_as_administrator() -> bool {
+    !package::is_packaged() && sign_in_task::exists().unwrap_or(false)
+}
+
+/// Whether this copy of Stagehand may be started as administrator at sign-in: only
+/// from where nobody but an administrator can replace it.
+pub fn can_start_as_administrator() -> bool {
+    !package::is_packaged()
+        && std::env::current_exe().is_ok_and(|executable| sign_in_task::is_protected(&executable))
+}
+
+/// Passed, followed by `off` or `ordinary`, to a copy of Stagehand started as
+/// administrator only to make that change to starting at sign-in, which one without
+/// those rights cannot make while Stagehand starts as administrator.
+pub const SIGN_IN_ARG: &str = "--sign-in";
+
+/// The change to starting at sign-in that [`SIGN_IN_ARG`] asks for, if it does.
+pub fn requested_change() -> Option<bool> {
+    let mut arguments = std::env::args().skip(1);
+    arguments.find(|argument| argument == SIGN_IN_ARG)?;
+    match arguments.next()?.as_str() {
+        "off" => Some(false),
+        "ordinary" => Some(true),
+        _ => None,
+    }
+}
+
+/// The arguments that ask for that change: on, with ordinary rights, or off.
+pub fn change_arguments(enabled: bool) -> Vec<String> {
+    vec![
+        SIGN_IN_ARG.to_owned(),
+        if enabled { "ordinary" } else { "off" }.to_owned(),
+    ]
 }
 
 /// Switches starting at sign-in on or off. Switching it on registers the executable
 /// that is running now, so calling it again after the app has moved repairs the entry.
-pub fn set_enabled(enabled: bool) -> io::Result<()> {
+/// `rights` does not matter to a package, which Windows starts on its own terms.
+pub fn set_enabled(enabled: bool, rights: Rights) -> io::Result<()> {
     if package::is_packaged() {
         return package::set_startup_task_enabled(enabled);
     }
-    if enabled {
-        let executable = std::env::current_exe()?;
-        RunEntry::CURRENT_USER.write(&command_line(&executable))
-    } else {
-        RunEntry::CURRENT_USER.remove()
+    let entry = RunEntry::CURRENT_USER;
+    match (enabled, rights) {
+        (false, _) => {
+            entry.remove()?;
+            sign_in_task::remove()
+        }
+        // The task goes first: if it cannot, Stagehand is still started at sign-in,
+        // once, with the rights it had.
+        (true, Rights::Ordinary) => {
+            sign_in_task::remove()?;
+            entry.write(&command_line(&std::env::current_exe()?))
+        }
+        (true, Rights::Administrator) => {
+            sign_in_task::register(&std::env::current_exe()?)?;
+            entry.remove()
+        }
     }
 }
 

@@ -8,6 +8,7 @@ use slint::winit_030::WinitWindowAccessor;
 use slint::{CloseRequestResponse, ComponentHandle, ModelRc, VecModel};
 use stagehand_core::{Key, PluginHost, Settings, SettingsStore, Shortcut};
 use stagehand_laser_pointer::LaserPointerSettings;
+use stagehand_platform::rights::{self, Elevation};
 use stagehand_platform::shell::{self, TaskbarWatch};
 use stagehand_platform::shortcut_recorder::{self, Recorder};
 use stagehand_platform::{autostart, package, paths};
@@ -51,15 +52,7 @@ pub fn start() -> Result<(), Box<dyn Error>> {
         log::error!("{failure}");
     }
 
-    // The app may have been moved or updated since it was registered to start at
-    // sign-in; registering again points the entry at where it is now. A package is
-    // started by its own name, which does not change.
-    if !package::is_packaged()
-        && autostart::is_enabled()
-        && let Err(error) = autostart::set_enabled(true)
-    {
-        log::error!("could not refresh the sign-in entry: {error}");
-    }
+    refresh_sign_in(settings.run_as_administrator());
 
     let tray = create_tray()?;
 
@@ -97,6 +90,75 @@ pub fn start() -> Result<(), Box<dyn Error>> {
         });
     APP.with_borrow_mut(|slot| *slot = Some(app));
     Ok(())
+}
+
+/// The rights to start Stagehand with at sign-in: an administrator's when it is to run
+/// with them, has them now, which setting that up takes, and is somewhere it is safe
+/// to start with them from.
+fn sign_in_rights(run_as_administrator: bool) -> autostart::Rights {
+    if run_as_administrator
+        && rights::elevation() == Elevation::Elevated
+        && autostart::can_start_as_administrator()
+    {
+        autostart::Rights::Administrator
+    } else {
+        autostart::Rights::Ordinary
+    }
+}
+
+/// Points starting at sign-in, when it is on, at this program and the rights it is to
+/// run with. The app may have been moved or updated since it was registered, or the
+/// rights changed. A package is started by its own name, which does not change.
+fn refresh_sign_in(run_as_administrator: bool) {
+    if package::is_packaged() || !autostart::is_enabled() {
+        return;
+    }
+    // Starting as administrator can be neither changed nor taken away without those
+    // rights. The next time Stagehand has them it sees to it.
+    if rights::elevation() != Elevation::Elevated && autostart::starts_as_administrator() {
+        return;
+    }
+    let rights = sign_in_rights(run_as_administrator);
+    if run_as_administrator
+        && rights == autostart::Rights::Ordinary
+        && rights::elevation() == Elevation::Elevated
+    {
+        log::info!(
+            "Windows will ask at sign-in: Stagehand starts as administrator without asking only from under Program Files"
+        );
+    }
+    if let Err(error) = autostart::set_enabled(true, rights) {
+        log::error!("could not refresh starting at sign-in: {error}");
+    }
+}
+
+/// Whether starting at sign-in is as administrator and this process lacks the rights
+/// to change that.
+fn sign_in_out_of_reach() -> bool {
+    rights::elevation() != Elevation::Elevated && autostart::starts_as_administrator()
+}
+
+/// Makes a change to starting at sign-in that takes an administrator's rights, by
+/// running Stagehand with them for just that, once Windows has asked. The switch shows
+/// how things stand afterwards.
+fn change_sign_in_as_administrator(enabled: bool) {
+    let spawned = std::thread::Builder::new()
+        .name("sign-in-change".to_owned())
+        .spawn(move || {
+            if let Err(error) = rights::run_elevated_and_wait(&autostart::change_arguments(enabled))
+            {
+                log::warn!("could not change starting at sign-in as administrator: {error}");
+            }
+            let _ = slint::invoke_from_event_loop(|| {
+                let Some(app) = current() else { return };
+                if let Some(window) = app.window.borrow().as_ref() {
+                    window.set_start_at_login(autostart::is_enabled());
+                }
+            });
+        });
+    if let Err(error) = spawned {
+        log::error!("could not change starting at sign-in: {error}");
+    }
 }
 
 /// A busy taskbar, as at sign-in, can fail to take the icon without ever announcing
@@ -218,11 +280,28 @@ impl App {
         let window = SettingsWindow::new()?;
         window.set_version(env!("CARGO_PKG_VERSION").into());
         window.set_start_at_login(autostart::is_enabled());
+        // A package cannot be started again with more rights, and an account that is
+        // not an administrator's has none to start it with.
+        window.set_can_run_as_administrator(
+            !package::is_packaged() && rights::elevation() != Elevation::Unavailable,
+        );
+        window.set_run_as_administrator(self.settings.borrow().run_as_administrator());
         window.set_plugins(self.plugin_entries());
+
+        window.on_run_as_administrator_toggled(|enabled| {
+            if let Some(app) = current() {
+                app.set_run_as_administrator(enabled);
+            }
+        });
 
         window.on_start_at_login_toggled(|enabled| {
             let Some(app) = current() else { return };
-            if let Err(error) = autostart::set_enabled(enabled) {
+            if sign_in_out_of_reach() {
+                change_sign_in_as_administrator(enabled);
+                return;
+            }
+            let rights = sign_in_rights(app.settings.borrow().run_as_administrator());
+            if let Err(error) = autostart::set_enabled(enabled, rights) {
                 log::error!("could not change the sign-in entry: {error}");
             }
             // Show what the system now says, which is the old state if the change failed.
@@ -294,6 +373,48 @@ impl App {
         });
 
         Ok(window)
+    }
+
+    /// Stores whether Stagehand runs as administrator. Switching it on starts
+    /// Stagehand again with those rights there and then, after Windows has asked.
+    /// Switching it off is for the next start: rights cannot be given back.
+    fn set_run_as_administrator(&self, enabled: bool) {
+        let store = |enabled: bool| {
+            let mut settings = self.settings.borrow_mut();
+            settings.set_run_as_administrator(enabled);
+            if let Err(error) = self.store.save(&settings) {
+                log::error!("could not save the settings: {error}");
+            }
+            drop(settings);
+            // The switch shows what is stored, which it does not change by itself.
+            if let Some(window) = self.window.borrow().as_ref() {
+                window.set_run_as_administrator(enabled);
+            }
+        };
+        store(enabled);
+        // With the rights already, sign-in can be set to start with them, or without,
+        // at once. Without, an instance that has them takes care of starting with them;
+        // starting without them is asked for now, or the next sign-in would still be
+        // as administrator.
+        if !enabled && sign_in_out_of_reach() {
+            change_sign_in_as_administrator(true);
+        } else {
+            refresh_sign_in(enabled);
+        }
+        if !enabled || rights::elevation() != Elevation::Available {
+            return;
+        }
+        match rights::restart_elevated(&crate::restart_arguments()) {
+            Ok(()) => {
+                log::info!("starting again as administrator");
+                let _ = slint::quit_event_loop();
+            }
+            Err(error) => {
+                // The user said no to Windows, so the switch goes back.
+                log::warn!("could not start as administrator: {error}");
+                store(false);
+            }
+        }
     }
 
     fn save_laser_pointer(&self, options: &crate::LaserPointerOptions) {

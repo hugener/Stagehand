@@ -999,8 +999,12 @@ export component SettingsWindow inherits Window {
     in property <string> version;
     in property <[PluginEntry]> plugins;
     in property <bool> start-at-login;
+    // Whether running as administrator is on offer at all.
+    in property <bool> can-run-as-administrator;
+    in property <bool> run-as-administrator;
 
     callback start-at-login-toggled(enabled: bool);
+    callback run-as-administrator-toggled(enabled: bool);
     callback plugin-toggled(id: string, enabled: bool);
 
     in-out property <TaskbarSwitchOptions> taskbar-switch;
@@ -1135,6 +1139,15 @@ export component SettingsWindow inherits Window {
                         checked: root.start-at-login;
                         toggled(checked) => {
                             root.start-at-login-toggled(checked);
+                        }
+                    }
+
+                    if root.can-run-as-administrator: SwitchRow {
+                        title: "Run as administrator";
+                        description: "Needed over apps run as administrator. Windows asks at every start, except at sign-in when Stagehand is under Program Files.";
+                        checked: root.run-as-administrator;
+                        toggled(checked) => {
+                            root.run-as-administrator-toggled(checked);
                         }
                     }
                 }

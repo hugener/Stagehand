@@ -13,5 +13,6 @@ pub mod paths;
 pub mod rights;
 pub mod shell;
 pub mod shortcut_recorder;
+mod sign_in_task;
 pub mod single_instance;
 pub mod window_icon;

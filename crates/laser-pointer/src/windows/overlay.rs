@@ -48,7 +48,7 @@ use windows::core::{PCWSTR, w};
 use super::cursor::DrawingCursor;
 use super::graphics::{Bounds, Graphics, Rgba};
 use super::pen::{PenInput, PenReport};
-use super::privilege::outranked_at;
+use super::privilege::{self, outranked_at};
 use crate::settings::{LaserPointerSettings, ModifierKey, MouseButton};
 use crate::stroke::{LaserStroke, StrokeOptions, Vec2};
 use stagehand_core::{Annotations, Shape, Shortcut};
@@ -1814,6 +1814,22 @@ impl Overlay {
             if !shortcut.is_usable() {
                 log::warn!(
                     "the {purpose} shortcut {shortcut} is ordinary typing and was not registered"
+                );
+                continue;
+            }
+            // The pen's button is turned into its shortcut by Windows' own pen handling,
+            // which runs with ordinary rights and cannot tell a program with more that
+            // the shortcut was pressed. Windows registers it all the same, and then it
+            // never arrives; on the keyboard it does.
+            // One that is the mouse's too is turned down below, as everywhere else.
+            if id == HOTKEY_PEN
+                && Some(shortcut) != self.settings.activation_shortcut
+                && privilege::above_ordinary()
+            {
+                self.watched_shortcuts[1] = Some(shortcut);
+                log::info!(
+                    "laser pointer pen shortcut is {shortcut}, listened for on the keyboard \
+                     because Stagehand runs with more rights than Windows' pen handling"
                 );
                 continue;
             }

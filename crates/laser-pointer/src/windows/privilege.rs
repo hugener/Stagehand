@@ -19,6 +19,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindowThreadProcessId, WindowFromPoint,
 };
 
+/// Whether this program runs with more rights than an ordinary one, as when it is run
+/// as administrator.
+pub fn above_ordinary() -> bool {
+    const ORDINARY: u32 = 0x2000;
+    // SAFETY: the handle stands for this process and needs no closing.
+    integrity(unsafe { GetCurrentProcess() }).is_some_and(|level| level > ORDINARY)
+}
+
 /// Whether the window in front, or the one at `pointer`, seems to belong to a program
 /// with more rights than this one. A program that will not say counts as one.
 pub fn outranked_at(pointer: Option<POINT>) -> bool {
