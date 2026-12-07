@@ -2,12 +2,19 @@ name: Release
 
 # Publishing a release on GitHub builds Stagehand for both architectures and attaches
 # the results to that release. Running it by hand does the same build without attaching
-# anything, which is how to check that a release will work before making one.
+# anything, which is how to check that a release will work before making one. Run by
+# hand with a release's tag, it attaches the build to that release instead, as when
+# attaching failed the first time.
 
 on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      release:
+        description: Tag of a published release to attach the build to, such as v0.1.5. Empty attaches nothing.
+        required: false
+        default: ''
 
 concurrency:
   group: release-${{ github.ref }}
@@ -46,7 +53,7 @@ jobs:
         id: version
         shell: pwsh
         env:
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ github.event.release.tag_name || inputs.release }}
         run: |
           $cargo = Get-Content Cargo.toml -Raw
           if ($cargo -notmatch '(?ms)^\[workspace\.package\].*?^version\s*=\s*"(\d+\.\d+\.\d+)"') {
@@ -114,7 +121,7 @@ jobs:
   publish:
     name: Attach to the release
     needs: build
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' || inputs.release != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -124,17 +131,20 @@ jobs:
           path: files
           merge-multiple: true
 
+      # The files, not the folders they came in: each build's lie under msix/ and
+      # installer/.
       - name: Attach the files
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" files/* --repo "$GITHUB_REPOSITORY" --clobber
+          TAG: ${{ github.event.release.tag_name || inputs.release }}
+        run: find files -type f -print0 | xargs -0 gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber
 
   # Opens a pull request on microsoft/winget-pkgs for the new version, so that
   # `winget install Sundews.Stagehand` and `winget upgrade` find it. Needs a classic
   # personal access token with the public_repo scope, stored as the secret WINGET_TOKEN,
   # and a first version submitted by hand; see the README. Without the secret this is
-  # skipped with a warning.
+  # skipped with a warning. Only when a release is published: a run by hand to attach
+  # files again does not submit it a second time.
   winget:
     name: Publish to winget
     needs: publish
