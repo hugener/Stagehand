@@ -53,16 +53,7 @@
         -->
         <desktop:Extension Category="windows.startupTask" Executable="stagehand.exe" EntryPoint="Windows.FullTrustApplication">
           <desktop:StartupTask TaskId="StagehandStartup" Enabled="false" DisplayName="{{DisplayName}}" />
-        </desktop:Extension>
-        <!--
-          A command to start the package by. Starting Stagehand again as administrator
-          goes through it, which keeps the new process in the package.
-        -->
-        <uap5:Extension Category="windows.appExecutionAlias" Executable="stagehand.exe" EntryPoint="Windows.FullTrustApplication">
-          <uap5:AppExecutionAlias>
-            <uap5:ExecutionAlias Alias="stagehand.exe" />
-          </uap5:AppExecutionAlias>
-        </uap5:Extension>
+        </desktop:Extension>{{ElevationAlias}}
       </Extensions>
     </Application>
   </Applications>
@@ -74,15 +65,6 @@
       one it is asked about, and can be turned down, when submitting to the Store.
     -->
     <uap11:Capability Name="graphicsCaptureWithoutBorder" />
-    <rescap:Capability Name="runFullTrust" />
-    <!--
-      Lets "Run as administrator" in Stagehand's settings start it again with an
-      administrator's rights, after Windows has asked. Windows keeps the mouse and the
-      pen over programs run as administrator, such as Task Manager, from programs with
-      fewer rights, so the laser pointer cannot draw over them without. A restricted
-      capability: the Store asks why it is needed when a package declaring it is
-      submitted.
-    -->
-    <rescap:Capability Name="allowElevation" />
+    <rescap:Capability Name="runFullTrust" />{{ElevationCapability}}
   </Capabilities>
 </Package>

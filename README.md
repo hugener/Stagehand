@@ -61,35 +61,57 @@ under `%LOCALAPPDATA%\Packages`, unless a copy outside a package made the folder
 first, which the package then shares. The first time a window is shared, Windows asks
 whether Stagehand may capture without its yellow outline.
 
-The package declares the restricted capability `allowElevation`, for "Run as
-administrator". Partner Center asks why when a submission declares it; what to say:
+"Run as administrator" is not offered from the Store package. It takes the restricted
+capability `allowElevation`, which the Store turned down for Stagehand in December 2026;
+the installer from the GitHub release has it. A package can be built that declares the
+capability, with `build-msix.ps1 -AllowElevation`, and Stagehand then offers the setting
+from the package too: it starts at sign-in from a scheduled task named
+`Stagehand at sign-in for <user> (<package family name>)`, with the package's own
+startup task on behind it, which asks once and repairs the task after an update.
+`packaging\build-elevation-test.ps1` builds such a package signed with a test
+certificate, to install on one machine with the `install-elevation-test.ps1` it comes
+with. A package registered with `-Register` cannot show this: it is not installed under
+Program Files\WindowsApps.
 
-> Stagehand's laser pointer draws over the screen with the pen or mouse during
-> presentations. Windows does not deliver pen and mouse input over windows of programs
-> running as administrator, such as Task Manager, to programs with fewer rights, so
-> without running as administrator it cannot draw there. Running as administrator is
-> off by default; the user switches it on in Stagehand's settings, and Windows asks for
-> consent when Stagehand is started with those rights.
+## The installer
 
-With "Run as administrator" on, the package starts at sign-in from a scheduled task
-named `Stagehand at sign-in for <user> (<package family name>)`, which Windows starts with those
-rights without asking, and its own startup task stays on behind it: after an update
-that task has nothing to start, and the startup task then asks once and repairs it.
-Switching Stagehand off under Settings > Apps > Startup removes the task the next time
-it runs as administrator.
+```
+packaging\build-installer.ps1
+```
 
-`packaging\build-elevation-test.ps1` builds a package signed with a test certificate, to
-install on one machine with the `install-elevation-test.ps1` it comes with and see this
-as it would come from the Store. A package registered with `-Register` cannot: it is
-not installed under Program Files\WindowsApps.
+builds `target\installer\Stagehand_<version>_<architecture>_setup.exe` with
+[Inno Setup 6](https://jrsoftware.org/isinfo.php). It installs Stagehand under Program
+Files, which is where "Run as administrator" can start it at sign-in without Windows
+asking. It is not signed, so Windows warns about an unknown publisher when it is run.
 
+Outside the Store, Stagehand asks GitHub shortly after it starts, and once a day while it runs, whether a newer release is out
+(Settings > General > Check for updates). An installed copy offers to install it: it
+downloads that release's installer, checks it against the SHA-256 GitHub gives for it,
+and runs it, which takes an administrator's rights once. The installer replaces the
+running copy and starts the new one. The program on its own only points at the release.
+
+## winget
+
+The `Release` workflow sends each release to [winget](https://github.com/microsoft/winget-pkgs)
+as `Sundews.Stagehand`, with [Komac](https://github.com/russellbanks/Komac). That needs,
+once:
+
+1. A classic personal access token with the `public_repo` scope, stored in this
+   repository as the secret `WINGET_TOKEN`. Komac opens the pull request from a fork of
+   winget-pkgs under the token's account, which it makes if there is none.
+2. The first version submitted by hand, after a release has the installers attached:
+   `komac new Sundews.Stagehand --version <version> --urls <x64 installer URL> <arm64 installer URL> --submit`.
+   It asks for the rest, such as the description and the licence.
+
+Microsoft's checks then merge the pull request, which can take a few days. Without the
+secret, the workflow skips this step with a warning.
 ## Releasing
 
 1. Set the new version in `Cargo.toml` and get that onto `main`.
 2. Publish a release on GitHub with the tag `v<version>`, such as `v0.2.0`.
 
 The `Release` workflow then builds both architectures and attaches to the release, for
-each one, the Store package and the program on its own. It stops if the tag and the
+each one, the Store package, the installer and the program on its own. It stops if the tag and the
 version in `Cargo.toml` differ. Running the workflow by hand from the Actions tab does
 the same build without attaching anything, to check beforehand that a release will work.
 
@@ -128,7 +150,11 @@ Tools are plugins compiled into the application and registered in
 
 ## Licence
 
-Stagehand is released under the [MIT licence](LICENSE).
+Stagehand's source code is released under the [MIT licence](LICENSE).
 
-The user interface is built with Slint, used under the Slint Royalty-free Desktop,
-Mobile, and Web Applications License.
+The user interface is built with Slint, used under the
+[GNU General Public License, version 3](LICENSES/GPL-3.0-only.txt). The program as
+built and distributed, from GitHub, the Microsoft Store or winget, contains Slint and
+is therefore distributed under GPL-3.0-only. The installer and the Store package carry
+both licences next to `stagehand.exe`. Code taken from this repository on its own stays
+under MIT.

@@ -1002,9 +1002,17 @@ export component SettingsWindow inherits Window {
     // Whether running as administrator is on offer at all.
     in property <bool> can-run-as-administrator;
     in property <bool> run-as-administrator;
+    // Whether this copy looks for updates at all: one from the Store does not.
+    in property <bool> can-check-for-updates;
+    in property <bool> check-for-updates;
+    // What is known about updates, and what the button next to it does.
+    in property <string> update-status;
+    in property <string> update-action;
 
     callback start-at-login-toggled(enabled: bool);
     callback run-as-administrator-toggled(enabled: bool);
+    callback check-for-updates-toggled(enabled: bool);
+    callback update-action-clicked();
     callback plugin-toggled(id: string, enabled: bool);
 
     in-out property <TaskbarSwitchOptions> taskbar-switch;
@@ -1150,6 +1158,26 @@ export component SettingsWindow inherits Window {
                             root.run-as-administrator-toggled(checked);
                         }
                     }
+
+                    if root.can-check-for-updates: SwitchRow {
+                        title: "Check for updates";
+                        description: "When it starts, and once a day while it runs, Stagehand asks GitHub whether there is a newer version.";
+                        checked: root.check-for-updates;
+                        toggled(checked) => {
+                            root.check-for-updates-toggled(checked);
+                        }
+                    }
+
+                    if root.can-check-for-updates: SettingRow {
+                        title: root.update-status != "" ? root.update-status : "Updates";
+
+                        if root.update-action != "": SubtleButton {
+                            text: root.update-action;
+                            clicked => {
+                                root.update-action-clicked();
+                            }
+                        }
+                    }
                 }
 
                 if root.page >= 0 && root.page < root.plugins.length: VerticalLayout {
@@ -1249,7 +1277,11 @@ export component SettingsWindow inherits Window {
                         font-size: 14px;
                     }
 
-                    // Slint's royalty-free licence asks for this widget on an About screen.
+                    Note {
+                        text: "Stagehand's own code is under the MIT licence. It is built with Slint, used under the GNU GPL version 3, so the program as a whole is distributed under GPL version 3. Source code: github.com/hugener/Stagehand";
+                    }
+
+                    // Credits the toolkit the windows are made with.
                     AboutSlint {
                         preferred-height: 120px;
                     }
@@ -1266,6 +1298,9 @@ export component Tray inherits SystemTrayIcon {
     callback share-window();
     callback stop-sharing();
     callback quit();
+    // The menu's entry for installing an update, empty while there is none.
+    in property <string> update-title;
+    callback install-update();
 
     icon: root.app-icon;
     tooltip: "Stagehand";
@@ -1278,6 +1313,13 @@ export component Tray inherits SystemTrayIcon {
             title: "Settings";
             activated => {
                 root.open-settings();
+            }
+        }
+
+        if root.update-title != "": MenuItem {
+            title: root.update-title;
+            activated => {
+                root.install-update();
             }
         }
 

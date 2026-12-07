@@ -43,6 +43,12 @@
     Defaults to Stagehand; a test package gets another, so it is not mistaken for the
     one from the Store.
 
+.PARAMETER AllowElevation
+    Declare the restricted capability allowElevation and a command to start the package
+    by, which makes Stagehand offer "Run as administrator" from the package. The Store
+    turned the capability down for Stagehand, so this is not for a Store release; it is
+    for a package installed some other way, as by build-elevation-test.ps1.
+
 .EXAMPLE
     packaging\build-msix.ps1 -Register
 
@@ -60,7 +66,8 @@ param(
     [string]$Version,
     [switch]$SkipBuild,
     [switch]$Register,
-    [string]$DisplayName = 'Stagehand'
+    [string]$DisplayName = 'Stagehand',
+    [switch]$AllowElevation
 )
 
 $ErrorActionPreference = 'Stop'
@@ -109,8 +116,35 @@ New-Item (Join-Path $layout 'Assets') -ItemType Directory -Force | Out-Null
 
 Copy-Item $executable $layout
 Copy-Item (Join-Path $PSScriptRoot 'Assets\*.png') (Join-Path $layout 'Assets')
+# The licences the program is distributed under go with it.
+Copy-Item (Join-Path $root 'LICENSE') (Join-Path $layout 'LICENSE.txt')
+Copy-Item (Join-Path $root 'LICENSES\GPL-3.0-only.txt') $layout
 
 $manifest = Get-Content (Join-Path $PSScriptRoot 'AppxManifest.xml') -Raw
+# What a package that may run as administrator declares on top of the rest. These are
+# markup, so they go in as they are, before the values, which are escaped.
+$elevationAlias = @'
+
+        <!--
+          A command to start the package by. Starting Stagehand again as administrator
+          goes through it, which keeps the new process in the package.
+        -->
+        <uap5:Extension Category="windows.appExecutionAlias" Executable="stagehand.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap5:AppExecutionAlias>
+            <uap5:ExecutionAlias Alias="stagehand.exe" />
+          </uap5:AppExecutionAlias>
+        </uap5:Extension>
+'@
+$elevationCapability = @'
+
+    <!--
+      Lets "Run as administrator" in Stagehand's settings start it again with an
+      administrator's rights, after Windows has asked.
+    -->
+    <rescap:Capability Name="allowElevation" />
+'@
+$manifest = $manifest.Replace('{{ElevationAlias}}', $(if ($AllowElevation) { $elevationAlias.TrimEnd() } else { '' }))
+$manifest = $manifest.Replace('{{ElevationCapability}}', $(if ($AllowElevation) { $elevationCapability.TrimEnd() } else { '' }))
 $values = @{
     IdentityName         = $IdentityName
     Publisher            = $Publisher

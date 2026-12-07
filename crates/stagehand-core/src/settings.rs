@@ -20,6 +20,10 @@ pub struct Settings {
     /// rights, so the tools only work over such a program when this is on.
     #[serde(default, skip_serializing_if = "is_false")]
     run_as_administrator: bool,
+    /// `None` until the user switches checking for updates on or off in Stagehand, so
+    /// that what was chosen when installing it applies until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    update_check: Option<bool>,
     #[serde(default)]
     plugins: BTreeMap<String, PluginSettings>,
 }
@@ -48,6 +52,16 @@ impl Settings {
 
     pub fn set_run_as_administrator(&mut self, enabled: bool) {
         self.run_as_administrator = enabled;
+    }
+
+    /// Whether to look for a newer release now and then: the user's choice, or
+    /// `installation_default`, what was chosen when installing, until they make one.
+    pub fn check_for_updates(&self, installation_default: bool) -> bool {
+        self.update_check.unwrap_or(installation_default)
+    }
+
+    pub fn set_check_for_updates(&mut self, enabled: bool) {
+        self.update_check = Some(enabled);
     }
 
     pub fn plugin_enabled(&self, info: &PluginInfo) -> bool {
@@ -189,6 +203,24 @@ mod tests {
         assert_eq!(settings.plugin_settings("laser"), &json!({ "size": 12 }));
         assert_eq!(settings.plugin_settings("other"), &Value::Null);
         assert!(settings.plugin_enabled(&INFO));
+    }
+
+    #[test]
+    fn checking_for_updates_follows_the_installation_until_the_user_chooses() {
+        let mut settings: Settings = serde_json::from_str("{}").unwrap();
+        assert!(settings.check_for_updates(true));
+        assert!(!settings.check_for_updates(false));
+        assert!(Settings::default().check_for_updates(true));
+
+        settings.set_check_for_updates(false);
+        let written = serde_json::to_string(&settings).unwrap();
+        let read: Settings = serde_json::from_str(&written).unwrap();
+        assert!(!read.check_for_updates(true));
+
+        settings.set_check_for_updates(true);
+        let written = serde_json::to_string(&settings).unwrap();
+        let read: Settings = serde_json::from_str(&written).unwrap();
+        assert!(read.check_for_updates(false));
     }
 
     #[test]

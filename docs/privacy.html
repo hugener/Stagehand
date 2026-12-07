@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stagehand privacy statement</title>
+  <meta name="description" content="What Stagehand does and does not do with your data.">
+  <link rel="icon" href="logo.svg" type="image/svg+xml">
+  <style>
+    :root {
+      --bg: #ffffff;
+      --surface: #f5f5fb;
+      --text: #1b1b22;
+      --muted: #5b5b6b;
+      --accent: #5b5fc7;
+      --accent-text: #ffffff;
+      --border: #e2e2ec;
+      color-scheme: light;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #15151b;
+        --surface: #1f1f28;
+        --text: #ececf3;
+        --muted: #a8a8b8;
+        --accent: #8b8ff0;
+        --accent-text: #15151b;
+        --border: #30303d;
+        color-scheme: dark;
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 17px/1.6 "Segoe UI", system-ui, -apple-system, sans-serif;
+    }
+
+    main,
+    header,
+    footer {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 0 20px;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding-top: 40px;
+    }
+
+    header .logo {
+      width: 56px;
+      height: 56px;
+      flex: none;
+    }
+
+    header a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    h1 {
+      font-size: 2rem;
+      margin: 0;
+      line-height: 1.2;
+    }
+
+    h2 {
+      font-size: 1.3rem;
+      margin: 2.2em 0 0.4em;
+    }
+
+    .lead {
+      font-size: 1.15rem;
+      color: var(--muted);
+      margin: 0.8em 0 1.4em;
+    }
+
+    a {
+      color: var(--accent);
+    }
+
+    .buttons {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin: 1.2em 0;
+    }
+
+    .button {
+      display: inline-block;
+      padding: 10px 18px;
+      border-radius: 8px;
+      background: var(--accent);
+      color: var(--accent-text);
+      text-decoration: none;
+      font-weight: 600;
+    }
+
+    .button.secondary {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+
+    .tools {
+      display: grid;
+      gap: 14px;
+      padding: 0;
+      list-style: none;
+    }
+
+    .tools li {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 18px;
+    }
+
+    .tools strong {
+      display: block;
+    }
+
+    kbd {
+      font: 0.85em/1 ui-monospace, Consolas, monospace;
+      padding: 2px 6px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--surface);
+    }
+
+    code {
+      font: 0.9em ui-monospace, Consolas, monospace;
+    }
+
+    footer {
+      margin-top: 3em;
+      padding-bottom: 40px;
+      color: var(--muted);
+      font-size: 0.9rem;
+      border-top: 1px solid var(--border);
+      padding-top: 16px;
+    }
+
+    footer a {
+      color: inherit;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <a href="./" aria-label="Stagehand home"><svg class="logo" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160">
+  
+  <defs>
+    <clipPath id="tile">
+      <rect width="160" height="160" rx="48"/>
+    </clipPath>
+  </defs>
+  <rect width="160" height="160" rx="48" fill="#5b5fc7"/>
+  <g clip-path="url(#tile)">
+    <g transform="translate(-2 -6) rotate(-38 80 80)" fill="#ffffff">
+      
+      <path d="M59 -70 L101 -70 L98 56 L62 56 Z"/>
+      
+      <rect x="48" y="36" width="64" height="58" rx="24"/>
+      
+      <rect x="48" y="66" width="14.5" height="52" rx="7.25" transform="rotate(7 55 70)"/>
+      <rect x="64.5" y="70" width="14.5" height="62" rx="7.25" transform="rotate(2.5 72 74)"/>
+      <rect x="81" y="70" width="14.5" height="66" rx="7.25" transform="rotate(-1.5 88 74)"/>
+      <rect x="97.5" y="66" width="14.5" height="58" rx="7.25" transform="rotate(-6 105 70)"/>
+      
+      <rect x="101" y="52" width="17" height="48" rx="8.5" transform="rotate(-42 110 60)"/>
+    </g>
+  </g>
+</svg></a>
+    <h1>Privacy statement</h1>
+  </header>
+
+  <main>
+    <p class="lead">Stagehand collects no personal data and has no accounts, ads or tracking.</p>
+
+    <h2>What stays on your computer</h2>
+    <p>
+      Stagehand keeps its settings and a log on your computer only. The log records
+      what Stagehand did, such as which tools started, which window the Presenter Window
+      shared, by its title, and which folder Stagehand runs from, whose path can include
+      your Windows user name, so that problems can be found. Neither leaves your
+      computer unless you send the log to support yourself.
+    </p>
+    <p>
+      The Laser Pointer reads the mouse and the pen only to draw its trail. Nothing it
+      reads is stored or sent.
+    </p>
+    <p>
+      The Presenter Window shows the window you choose in a window of its own, on your
+      computer. What your call app then shares is up to that app.
+    </p>
+
+    <h2>What goes over the network</h2>
+    <p>
+      The copy from the Microsoft Store sends nothing; the Store updates it.
+    </p>
+    <p>
+      The copy installed from the download asks GitHub shortly after it starts, and once a day while it runs, whether a newer
+      version has been released, unless you switch that off while installing it, or
+      later in Settings &gt; General.
+      That request, to <code>api.github.com</code>, carries only what any web browser
+      sends to read a public page, such as your IP address, and Stagehand's version. If
+      you choose to install an update, the installer is downloaded from GitHub.
+      <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">GitHub's privacy statement</a>
+      covers what GitHub does with requests.
+    </p>
+
+    <h2>Running as administrator</h2>
+    <p>
+      If you switch on "Run as administrator", Stagehand gets the rights it needs to
+      draw over programs running as administrator. It does nothing else with them, and
+      collects no more data than without them.
+    </p>
+
+    <h2>Contact</h2>
+    <p>
+      Questions about this statement go to
+      <a href="mailto:sundew-questions@outlook.com">sundew-questions@outlook.com</a>.
+    </p>
+    <p>Last changed: December 2026.</p>
+  </main>
+
+  <footer>
+    Stagehand is published by Sundews ·
+    <a href="./">Home</a> ·
+    <a href="https://github.com/hugener/Stagehand">Source code</a> ·
+    <a href="https://github.com/hugener/Stagehand#licence">Licence: MIT source, program GPL-3.0</a>
+  </footer>
+</body>
+</html>

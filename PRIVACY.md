@@ -3,8 +3,9 @@
 Stagehand is published by Sundews. This policy covers the Stagehand app for Windows.
 
 **Stagehand does not collect, send or share any information.** It has no account, no
-analytics, no advertising and no crash reporting, and it never connects to the internet.
-Everything it does happens on your own computer.
+analytics, no advertising and no crash reporting. The copy from the Microsoft Store never
+connects to the internet. The copy from the installer only asks GitHub whether there is a
+newer version, as described under "Checking for updates" below.
 
 ## What Stagehand uses while it runs
 
@@ -23,13 +24,27 @@ Everything it does happens on your own computer.
 
 - **Your settings**, such as shortcuts, colours and which tools are on.
 - **A log** to help find problems. It records when Stagehand and its tools start and
-  stop, and errors. When you share a window, the log includes that window's title.
+  stop, and errors. When you share a window, the log includes that window's title. It
+  also records folder paths, such as where Stagehand runs from, which can include your
+  Windows user name.
 
 Both stay on your computer and are never sent anywhere. Installed from the Microsoft
 Store, they are kept in Stagehand's own folder under `%LOCALAPPDATA%\Packages` and are
 removed when you uninstall it. Run without installing, the settings are in
 `%APPDATA%\Stagehand` and the log in `%LOCALAPPDATA%\Stagehand\logs`, which you can
 delete at any time.
+
+## Checking for updates
+
+The copy installed with the installer from GitHub asks GitHub (`api.github.com`)
+shortly after it starts, and once a day while it runs, whether a newer version has been
+released. That request carries only what any web browser sends to read a public page,
+such as your IP address, and Stagehand's version. If you choose to install an update,
+the installer is downloaded from GitHub. You can switch this off while installing, and at
+any time in Settings > General.
+[GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement)
+covers what GitHub does with requests. The copy from the Microsoft Store does not do
+this; the Store updates it.
 
 ## The Microsoft Store
 

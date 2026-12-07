@@ -41,10 +41,19 @@ pub fn is_enabled() -> bool {
     }
 }
 
+/// Whether this copy of Stagehand is a package that may not ask for an administrator's
+/// rights. It leaves the sign-in task alone, which is another copy's if it is there.
+fn task_out_of_bounds() -> bool {
+    package::is_packaged() && !package::may_elevate()
+}
+
 /// Whether Stagehand is started at sign-in with the rights of an administrator. For a
 /// package, only by a task it made itself for the program as it is now: one left from
 /// a package since removed, or from before an update, is not.
 pub fn starts_as_administrator() -> bool {
+    if task_out_of_bounds() {
+        return false;
+    }
     if package::is_packaged() {
         return std::env::current_exe().is_ok_and(|executable| sign_in_task::starts(&executable));
     }
@@ -56,7 +65,7 @@ pub fn starts_as_administrator() -> bool {
 /// there, or because it was left from a package since removed. Without this, Stagehand
 /// would go on starting at sign-in, unseen in Windows' list of what does.
 pub fn follow_windows_setting() -> io::Result<()> {
-    if !package::is_packaged() || package::startup_task_enabled() {
+    if !package::may_elevate() || package::startup_task_enabled() {
         return Ok(());
     }
     sign_in_task::remove()
@@ -65,7 +74,8 @@ pub fn follow_windows_setting() -> io::Result<()> {
 /// Whether this copy of Stagehand may be started as administrator at sign-in: only
 /// from where nobody but an administrator can replace it. An installed package is.
 pub fn can_start_as_administrator() -> bool {
-    std::env::current_exe().is_ok_and(|executable| sign_in_task::is_protected(&executable))
+    !task_out_of_bounds()
+        && std::env::current_exe().is_ok_and(|executable| sign_in_task::is_protected(&executable))
 }
 
 /// Passed, followed by `off` or `ordinary`, to a copy of Stagehand started as
@@ -97,6 +107,9 @@ pub fn change_arguments(enabled: bool) -> Vec<String> {
 /// A package starts with ordinary rights from its own startup task, which Windows
 /// starts on the package's terms.
 pub fn set_enabled(enabled: bool, rights: Rights) -> io::Result<()> {
+    if task_out_of_bounds() {
+        return package::set_startup_task_enabled(enabled);
+    }
     match (enabled, rights) {
         (false, _) => {
             set_ordinary(false)?;
@@ -129,7 +142,7 @@ pub fn set_enabled(enabled: bool, rights: Rights) -> io::Result<()> {
 /// starts this very program. The task's start is then the one that counts, and this
 /// one must not so much as take the single-instance slot from it.
 pub fn backstop_stands_down() -> bool {
-    package::is_packaged()
+    package::may_elevate()
         && crate::rights::elevation() != crate::rights::Elevation::Elevated
         && std::env::current_exe().is_ok_and(|executable| sign_in_task::starts(&executable))
 }

@@ -5,6 +5,7 @@ mod app;
 mod icon;
 mod logging;
 mod plugins;
+mod updates;
 
 use std::error::Error;
 use std::process::ExitCode;

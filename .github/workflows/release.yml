@@ -79,10 +79,27 @@ jobs:
           -Publisher $env:PUBLISHER
           -PublisherDisplayName $env:PUBLISHER_DISPLAY_NAME
 
-      # The program on its own, for running without installing anything.
-      - name: Name the program after its version
+      # The installer, which puts the program under Program Files. Not signed either,
+      # so Windows warns about an unknown publisher when it is run.
+      - name: Install Inno Setup
         shell: pwsh
-        run: Copy-Item target/release/stagehand.exe "target/msix/Stagehand_${{ steps.version.outputs.version }}_${{ matrix.arch }}.exe"
+        run: choco install innosetup --no-progress -y
+
+      - name: Build the installer
+        shell: pwsh
+        run: packaging/build-installer.ps1 -Architecture ${{ matrix.arch }} -SkipBuild
+
+      # The program on its own, for running without installing anything, in a zip with
+      # the licences it is distributed under: it contains Slint, used under GPL-3.0.
+      - name: Zip the program with its licences
+        shell: pwsh
+        run: |
+          $portable = 'target/portable'
+          New-Item -ItemType Directory -Force $portable | Out-Null
+          Copy-Item target/release/stagehand.exe $portable
+          Copy-Item LICENSE "$portable/LICENSE.txt"
+          Copy-Item LICENSES/GPL-3.0-only.txt $portable
+          Compress-Archive -Path "$portable/*" -DestinationPath "target/msix/Stagehand_${{ steps.version.outputs.version }}_${{ matrix.arch }}.zip" -Force
 
       - name: Upload the results
         uses: actions/upload-artifact@v4
@@ -90,7 +107,8 @@ jobs:
           name: stagehand-${{ matrix.arch }}
           path: |
             target/msix/*.msix
-            target/msix/*.exe
+            target/msix/*.zip
+            target/installer/*.exe
           if-no-files-found: error
 
   publish:
@@ -111,3 +129,45 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
         run: gh release upload "$TAG" files/* --repo "$GITHUB_REPOSITORY" --clobber
+
+  # Opens a pull request on microsoft/winget-pkgs for the new version, so that
+  # `winget install Sundews.Stagehand` and `winget upgrade` find it. Needs a classic
+  # personal access token with the public_repo scope, stored as the secret WINGET_TOKEN,
+  # and a first version submitted by hand; see the README. Without the secret this is
+  # skipped with a warning.
+  winget:
+    name: Publish to winget
+    needs: publish
+    if: github.event_name == 'release' && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check for the token
+        id: token
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if [ -n "$WINGET_TOKEN" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::The secret WINGET_TOKEN is not set, so the release was not sent to winget."
+          fi
+
+      - uses: taiki-e/install-action@v2
+        if: steps.token.outputs.present == 'true'
+        with:
+          tool: cargo-binstall
+
+      - name: Submit to winget
+        if: steps.token.outputs.present == 'true'
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          cargo binstall komac --no-confirm
+          version="${TAG#v}"
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          komac update Sundews.Stagehand \
+            --version "$version" \
+            --urls "$base/Stagehand_${version}_x64_setup.exe" "$base/Stagehand_${version}_arm64_setup.exe" \
+            --submit \
+            --token "$WINGET_TOKEN"

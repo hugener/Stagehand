@@ -4128,6 +4128,7 @@ dependencies = [
 name = "stagehand-platform"
 version = "0.1.4"
 dependencies = [
+ "serde_json",
  "windows",
  "windows-registry",
 ]

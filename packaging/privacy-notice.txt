@@ -1,0 +1,19 @@
+Stagehand collects no personal data and has no accounts, ads or tracking.
+
+It keeps its settings and a log on this computer only. The log records what
+Stagehand did, including the titles of windows shared with the Presenter Window
+and folder paths, which can include your Windows user name. Neither leaves this
+computer unless you send the log to support yourself.
+
+Checking for updates
+
+Shortly after it starts, and once a day while it runs, this copy of Stagehand asks
+GitHub (api.github.com) whether a newer version has been released. The request
+carries only what any web browser sends to read a public page, such as your IP
+address, and Stagehand's version. If you choose to install an update, the installer
+is downloaded from GitHub.
+
+You can switch this off on the next page, and at any time later in Stagehand's
+Settings > General.
+
+The full privacy statement is at https://hugener.github.io/Stagehand/privacy.html

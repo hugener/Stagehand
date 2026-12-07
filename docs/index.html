@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stagehand</title>
+  <meta name="description" content="Stagehand: a free laser pointer, presenter window and taskbar switch for Windows. Support and contact.">
+  <link rel="icon" href="logo.svg" type="image/svg+xml">
+  <style>
+    :root {
+      --bg: #ffffff;
+      --surface: #f5f5fb;
+      --text: #1b1b22;
+      --muted: #5b5b6b;
+      --accent: #5b5fc7;
+      --accent-text: #ffffff;
+      --border: #e2e2ec;
+      color-scheme: light;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #15151b;
+        --surface: #1f1f28;
+        --text: #ececf3;
+        --muted: #a8a8b8;
+        --accent: #8b8ff0;
+        --accent-text: #15151b;
+        --border: #30303d;
+        color-scheme: dark;
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 17px/1.6 "Segoe UI", system-ui, -apple-system, sans-serif;
+    }
+
+    main,
+    header,
+    footer {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 0 20px;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding-top: 40px;
+    }
+
+    header .logo {
+      width: 56px;
+      height: 56px;
+      flex: none;
+    }
+
+    header a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    h1 {
+      font-size: 2rem;
+      margin: 0;
+      line-height: 1.2;
+    }
+
+    h2 {
+      font-size: 1.3rem;
+      margin: 2.2em 0 0.4em;
+    }
+
+    .lead {
+      font-size: 1.15rem;
+      color: var(--muted);
+      margin: 0.8em 0 1.4em;
+    }
+
+    a {
+      color: var(--accent);
+    }
+
+    .buttons {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin: 1.2em 0;
+    }
+
+    .button {
+      display: inline-block;
+      padding: 10px 18px;
+      border-radius: 8px;
+      background: var(--accent);
+      color: var(--accent-text);
+      text-decoration: none;
+      font-weight: 600;
+    }
+
+    .button.secondary {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+
+    .tools {
+      display: grid;
+      gap: 14px;
+      padding: 0;
+      list-style: none;
+    }
+
+    .tools li {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 18px;
+    }
+
+    .tools strong {
+      display: block;
+    }
+
+    kbd {
+      font: 0.85em/1 ui-monospace, Consolas, monospace;
+      padding: 2px 6px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--surface);
+    }
+
+    code {
+      font: 0.9em ui-monospace, Consolas, monospace;
+    }
+
+    footer {
+      margin-top: 3em;
+      padding-bottom: 40px;
+      color: var(--muted);
+      font-size: 0.9rem;
+      border-top: 1px solid var(--border);
+      padding-top: 16px;
+    }
+
+    footer a {
+      color: inherit;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <svg class="logo" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160">
+  
+  <defs>
+    <clipPath id="tile">
+      <rect width="160" height="160" rx="48"/>
+    </clipPath>
+  </defs>
+  <rect width="160" height="160" rx="48" fill="#5b5fc7"/>
+  <g clip-path="url(#tile)">
+    <g transform="translate(-2 -6) rotate(-38 80 80)" fill="#ffffff">
+      
+      <path d="M59 -70 L101 -70 L98 56 L62 56 Z"/>
+      
+      <rect x="48" y="36" width="64" height="58" rx="24"/>
+      
+      <rect x="48" y="66" width="14.5" height="52" rx="7.25" transform="rotate(7 55 70)"/>
+      <rect x="64.5" y="70" width="14.5" height="62" rx="7.25" transform="rotate(2.5 72 74)"/>
+      <rect x="81" y="70" width="14.5" height="66" rx="7.25" transform="rotate(-1.5 88 74)"/>
+      <rect x="97.5" y="66" width="14.5" height="58" rx="7.25" transform="rotate(-6 105 70)"/>
+      
+      <rect x="101" y="52" width="17" height="48" rx="8.5" transform="rotate(-42 110 60)"/>
+    </g>
+  </g>
+</svg>
+    <h1>Stagehand</h1>
+  </header>
+
+  <main>
+    <p class="lead">
+      Small desktop tools for presenting on Windows that stay out of the way. Stagehand
+      runs in the notification area and is free and open source.
+    </p>
+
+    <div class="buttons">
+      <a class="button" href="https://apps.microsoft.com/search?query=Stagehand">Get it from the Microsoft Store</a>
+      <a class="button secondary" href="https://github.com/hugener/Stagehand/releases/latest">Download the installer</a>
+    </div>
+
+    <h2>Tools</h2>
+    <ul class="tools">
+      <li>
+        <strong>Laser Pointer</strong>
+        Draw a fading trail on screen with the mouse or a pen while you present, in the
+        room or in a call. Press <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd>, then hold
+        the left mouse button to draw, or set up the pen's button in the settings.
+      </li>
+      <li>
+        <strong>Presenter Window</strong>
+        Mirrors one window into a window of its own that you share in a call, with the
+        laser trail on it, so viewers see your pointing without you sharing the whole
+        screen. Point at a window and press
+        <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd>;
+        <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Q</kbd> stops it.
+      </li>
+      <li>
+        <strong>Taskbar Switch</strong>
+        Moves the taskbar to another edge of the screen when the keyboard of a tablet is
+        detached or folded away. Off until you switch it on.
+      </li>
+    </ul>
+
+    <h2 id="support">Support</h2>
+    <p>
+      For questions, problems and suggestions, write to
+      <a href="mailto:sundew-questions@outlook.com">sundew-questions@outlook.com</a>. Mention which version of
+      Stagehand you use (Settings &gt; About) and what you expected to happen.
+    </p>
+    <p>
+      Stagehand writes a log that helps find most problems. You can attach it to your
+      message: it is in <code>%LOCALAPPDATA%\Stagehand\logs</code>, or, for the copy from
+      the Microsoft Store, under
+      <code>%LOCALAPPDATA%\Packages\</code> in the folder whose name starts with
+      Stagehand. Look through it before sending it: it contains the titles of windows you
+      shared with the Presenter Window, and folder paths, which include your Windows user
+      name.
+    </p>
+
+    <h2>Common questions</h2>
+    <p>
+      <strong>The laser does not draw over Task Manager or other admin tools.</strong>
+      Windows keeps the mouse and the pen over programs running as administrator from
+      programs with fewer rights. The installer from the download above offers a
+      "Run as administrator" setting for this.
+    </p>
+    <p>
+      <strong>A shortcut does nothing.</strong>
+      Another program may be using it. Choose a different one in Stagehand's settings.
+    </p>
+
+    <h2>Privacy</h2>
+    <p>
+      Stagehand collects no personal data and sends nothing about you anywhere. See the
+      <a href="privacy.html">privacy statement</a>.
+    </p>
+  </main>
+
+  <footer>
+    Stagehand is published by Sundews ·
+    <a href="privacy.html">Privacy</a> ·
+    <a href="https://github.com/hugener/Stagehand">Source code</a> ·
+    <a href="https://github.com/hugener/Stagehand#licence">Licence: MIT source, program GPL-3.0</a>
+  </footer>
+</body>
+</html>

@@ -55,6 +55,7 @@ if (-not $Architecture) { $Architecture = $hostArchitecture }
 $packaging = @{
     Architecture         = $Architecture
     DisplayName          = 'Stagehand Elevation Test'
+    AllowElevation       = $true
     IdentityName         = 'Stagehand.ElevationTest'
     Publisher            = $subject
     PublisherDisplayName = 'Stagehand Elevation Test'

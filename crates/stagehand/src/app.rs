@@ -15,7 +15,9 @@ use stagehand_platform::{autostart, package, paths};
 use stagehand_presenter_window::PresenterWindowSettings;
 use stagehand_taskbar_switch::TaskbarSwitchSettings;
 
-use crate::{PluginEntry, SettingsWindow, ShortcutOptions, ShortcutRecording, Tray, icon, plugins};
+use crate::{
+    PluginEntry, SettingsWindow, ShortcutOptions, ShortcutRecording, Tray, icon, plugins, updates,
+};
 
 thread_local! {
     // The application lives on the main thread. Other threads reach it by posting to
@@ -88,7 +90,9 @@ pub fn start() -> Result<(), Box<dyn Error>> {
                 app.check_tray();
             }
         });
+    let check_for_updates = updates::enabled(&app.settings.borrow());
     APP.with_borrow_mut(|slot| *slot = Some(app));
+    updates::schedule(check_for_updates);
     Ok(())
 }
 
@@ -107,9 +111,10 @@ fn sign_in_rights(run_as_administrator: bool) -> autostart::Rights {
 }
 
 /// Whether "Run as administrator" is offered: not to an account without those rights,
-/// and not from a package, unless this build is for one that may ask for them.
+/// and not from a package, unless it is one that may ask for them.
 pub fn can_run_as_administrator() -> bool {
-    rights::elevation() != Elevation::Unavailable
+    (!package::is_packaged() || package::may_elevate())
+        && rights::elevation() != Elevation::Unavailable
 }
 
 /// Points starting at sign-in, when it is on, at this program and the rights it is to
@@ -212,6 +217,8 @@ fn create_tray() -> Result<Tray, slint::PlatformError> {
     tray.on_quit(|| {
         let _ = slint::quit_event_loop();
     });
+    tray.on_install_update(install_update);
+    tray.set_update_title(updates::tray_title(&updates::state()).into());
     tray.show()?;
     Ok(tray)
 }
@@ -238,6 +245,27 @@ fn invoke_plugin(id: &str, action: &str) {
     let Some(app) = current() else { return };
     if let Err(error) = app.host.borrow_mut().invoke(id, action) {
         log::error!("{error}");
+    }
+}
+
+/// Installs the update that was found. The new copy starts with the rights this one
+/// has.
+fn install_update() {
+    updates::install();
+}
+
+/// Shows what is known about updates, in the tray menu and the settings. Must be called
+/// on the main thread.
+pub fn show_update_state() {
+    let Some(app) = current() else { return };
+    let state = updates::state();
+    if let Some(tray) = app.tray.borrow().as_ref() {
+        tray.set_update_title(updates::tray_title(&state).into());
+    }
+    if let Some(window) = app.window.borrow().as_ref() {
+        let (status, action) = updates::describe(&state);
+        window.set_update_status(status.into());
+        window.set_update_action(action.into());
     }
 }
 
@@ -310,6 +338,23 @@ impl App {
         window.set_can_run_as_administrator(can_run_as_administrator());
         window.set_run_as_administrator(self.settings.borrow().run_as_administrator());
         window.set_plugins(self.plugin_entries());
+
+        window.set_can_check_for_updates(updates::applies());
+        window.set_check_for_updates(updates::enabled(&self.settings.borrow()));
+        let (status, action) = updates::describe(&updates::state());
+        window.set_update_status(status.into());
+        window.set_update_action(action.into());
+        window.on_check_for_updates_toggled(|enabled| {
+            let Some(app) = current() else { return };
+            app.set_check_for_updates(enabled);
+        });
+        window.on_update_action_clicked(|| {
+            if matches!(updates::state(), updates::State::Available(_)) {
+                install_update();
+            } else {
+                updates::check();
+            }
+        });
 
         window.on_run_as_administrator_toggled(|enabled| {
             if let Some(app) = current() {
@@ -396,6 +441,20 @@ impl App {
         });
 
         Ok(window)
+    }
+
+    /// Stores whether to look for updates, and starts or stops looking.
+    fn set_check_for_updates(&self, enabled: bool) {
+        let mut settings = self.settings.borrow_mut();
+        settings.set_check_for_updates(enabled);
+        if let Err(error) = self.store.save(&settings) {
+            log::error!("could not save the settings: {error}");
+        }
+        drop(settings);
+        if let Some(window) = self.window.borrow().as_ref() {
+            window.set_check_for_updates(enabled);
+        }
+        updates::schedule(enabled);
     }
 
     /// Stores whether Stagehand runs as administrator. Switching it on starts

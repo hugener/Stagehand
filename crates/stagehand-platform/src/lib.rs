@@ -15,4 +15,5 @@ pub mod shell;
 pub mod shortcut_recorder;
 mod sign_in_task;
 pub mod single_instance;
+pub mod update;
 pub mod window_icon;

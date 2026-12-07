@@ -1,0 +1,14 @@
+Stagehand is free and open source software.
+
+Stagehand's own source code is released under the MIT licence. The program also
+contains Slint, the toolkit its windows are made with, which Stagehand uses under
+the GNU General Public License, version 3. The program as a whole is therefore
+distributed under the GNU General Public License, version 3.
+
+In short, you may use, copy and share Stagehand, also changed, as long as what you
+share stays under the same licence and comes with its source code. There is no
+warranty.
+
+The full text of both licences is installed next to the program, in LICENSE.txt
+(MIT) and GPL-3.0-only.txt. The source code is at
+https://github.com/hugener/Stagehand

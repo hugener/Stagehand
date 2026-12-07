@@ -6,6 +6,7 @@
 
 use std::io;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use windows::ApplicationModel::Activation::ActivationKind;
 use windows::ApplicationModel::{AppInstance, StartupTask, StartupTaskState};
@@ -35,11 +36,34 @@ pub fn started_at_sign_in() -> bool {
             .is_ok_and(|kind| kind == ActivationKind::StartupTask)
 }
 
+/// Whether this runs from a package that may ask for an administrator's rights: one
+/// whose manifest declares the `allowElevation` capability. The Store turned that down
+/// for Stagehand, so its package does not, and leaves running as administrator and the
+/// task that starts it so at sign-in alone. A package built with
+/// `build-msix.ps1 -AllowElevation` does.
+pub fn may_elevate() -> bool {
+    static DECLARED: OnceLock<bool> = OnceLock::new();
+    is_packaged()
+        && *DECLARED.get_or_init(|| {
+            // The manifest lies next to the program in an installed package.
+            std::env::current_exe()
+                .ok()
+                .and_then(|executable| {
+                    std::fs::read_to_string(executable.with_file_name("AppxManifest.xml")).ok()
+                })
+                .is_some_and(|manifest| declares_elevation(&manifest))
+        })
+}
+
+fn declares_elevation(manifest: &str) -> bool {
+    manifest.contains(r#"Capability Name="allowElevation""#)
+}
+
 /// The command this package can be started by, when it has one: a start by its path
 /// may leave out the package, and with it where the settings are kept. The one in the
 /// package's own folder, so that it is this package's and no other's.
 pub fn alias() -> Option<PathBuf> {
-    if !is_packaged() {
+    if !may_elevate() {
         return None;
     }
     let alias = PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
@@ -154,6 +178,17 @@ mod tests {
     fn tests_do_not_run_from_a_package() {
         assert!(!is_packaged());
         assert!(!started_at_sign_in());
+    }
+
+    #[test]
+    fn only_a_manifest_that_declares_it_lets_a_package_elevate() {
+        assert!(declares_elevation(
+            r#"<rescap:Capability Name="runFullTrust" /><rescap:Capability Name="allowElevation" />"#
+        ));
+        assert!(!declares_elevation(
+            r#"<rescap:Capability Name="runFullTrust" /> <!-- no allowElevation here -->"#
+        ));
+        assert!(!may_elevate());
     }
 
     #[test]
