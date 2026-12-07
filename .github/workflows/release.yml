@@ -45,7 +45,7 @@ jobs:
           - arch: arm64
             runner: windows-11-arm
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The version built into the program comes from Cargo.toml, so a release whose
       # tag says something else would be published under the wrong number.
@@ -109,7 +109,7 @@ jobs:
           Compress-Archive -Path "$portable/*" -DestinationPath "target/msix/Stagehand_${{ steps.version.outputs.version }}_${{ matrix.arch }}.zip" -Force
 
       - name: Upload the results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: stagehand-${{ matrix.arch }}
           path: |
@@ -126,7 +126,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: files
           merge-multiple: true
