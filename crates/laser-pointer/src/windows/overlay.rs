@@ -82,6 +82,11 @@ const KEY_HOOK_TIMER_ID: usize = 203;
 /// one gone the shortcut would be dead, the one that switches the laser off included.
 const KEY_HOOK_TIMER_INTERVAL_MS: u32 = 5000;
 
+/// How soon after the pen shortcut switched the pen laser the same shortcut is taken to
+/// be that press heard a second time. Shorter than pressing a pen's button twice on
+/// purpose, which Windows sends as a double click with a key of its own.
+const PEN_SHORTCUT_ECHO_MS: u64 = 400;
+
 const PEN_KEY_TIMER_ID: usize = 202;
 /// How often the key that arms the pen for as long as it is held is looked at.
 /// Nothing else would notice it being pressed while the pen is away from the screen,
@@ -378,7 +383,7 @@ unsafe extern "system" fn window_procedure(
         WM_HOTKEY => {
             with_overlay(|overlay| match wparam.0 as i32 {
                 HOTKEY_MOUSE => overlay.switch_mouse(),
-                HOTKEY_PEN => overlay.switch_pen(),
+                HOTKEY_PEN => overlay.on_pen_shortcut(),
                 _ => {}
             });
             LRESULT(0)
@@ -589,6 +594,10 @@ struct Overlay {
     key_hook: Option<HHOOK>,
     // When it was last said in the log that the pen was armed by its key and not heard.
     quiet_key_logged_ms: u64,
+    // When the pen shortcut last switched the pen laser. A pen button's shortcut is
+    // both registered and listened for on the keyboard, and when both arrive the second
+    // must not switch it back.
+    pen_shortcut_ms: u64,
     graphics: Option<Graphics>,
     shared: Arc<Shared>,
     settings: LaserPointerSettings,
@@ -683,6 +692,7 @@ impl Overlay {
             watched_shortcuts: [None; 2],
             key_hook: None,
             quiet_key_logged_ms: 0,
+            pen_shortcut_ms: 0,
             graphics: None,
             shared,
             settings,
@@ -1078,6 +1088,19 @@ impl Overlay {
         } else {
             self.arm_mouse();
         }
+    }
+
+    /// The pen shortcut, from wherever it was heard. The same press heard twice, once
+    /// registered and once on the keyboard, switches once.
+    fn on_pen_shortcut(&mut self) {
+        let now = now_ms();
+        if self.pen_shortcut_ms != 0
+            && now.saturating_sub(self.pen_shortcut_ms) < PEN_SHORTCUT_ECHO_MS
+        {
+            return;
+        }
+        self.pen_shortcut_ms = now;
+        self.switch_pen();
     }
 
     fn switch_pen(&mut self) {
@@ -1882,6 +1905,18 @@ impl Overlay {
                 )
             };
             match registered {
+                // A pen button's shortcut is listened for on the keyboard as well:
+                // Windows' pen handling may register it and then never send it, as on
+                // an Arm64 tablet where the package's registration was accepted and the
+                // button did nothing, while the keys it sends were seen on the keyboard.
+                Ok(()) if id == HOTKEY_PEN && shortcut.key.is_pen_button_key() => {
+                    self.pen_shortcut_registered = true;
+                    self.watched_shortcuts[1] = Some(shortcut);
+                    log::info!(
+                        "laser pointer pen shortcut is {shortcut}, also listened for on the \
+                         keyboard"
+                    );
+                }
                 Ok(()) => {
                     self.mouse_shortcut_registered |= id == HOTKEY_MOUSE;
                     self.pen_shortcut_registered |= id == HOTKEY_PEN;

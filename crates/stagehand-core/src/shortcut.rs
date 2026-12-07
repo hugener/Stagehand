@@ -9,6 +9,7 @@ pub struct Key(u8);
 
 impl Key {
     const F1: u8 = 0x70;
+    const F13: u8 = 0x7C;
     const F24: u8 = 0x87;
 
     /// Every key, in the order a settings page lists them: A to Z, 0 to 9, F1 to F24.
@@ -25,6 +26,12 @@ impl Key {
 
     pub fn is_function_key(self) -> bool {
         (Self::F1..=Self::F24).contains(&self.0)
+    }
+
+    /// Whether this is one of F13 to F24, which hardly any keyboard has and which are
+    /// what the button of a pen sends.
+    pub fn is_pen_button_key(self) -> bool {
+        (Self::F13..=Self::F24).contains(&self.0)
     }
 
     pub fn name(self) -> String {
@@ -175,7 +182,14 @@ mod tests {
             assert_eq!(shortcut.key.virtual_key(), virtual_key);
             assert_eq!(shortcut.win, win);
             assert!(shortcut.is_usable());
+            assert!(shortcut.key.is_pen_button_key());
             assert_eq!(shortcut.to_string(), text);
+        }
+        for text in ["F12", "Win+F1", "Win+Shift+L"] {
+            assert!(
+                !Shortcut::parse(text).unwrap().key.is_pen_button_key(),
+                "{text}"
+            );
         }
         // F1 is not mistaken for the start of F13.
         assert_eq!(Shortcut::parse("F1").unwrap().key.virtual_key(), 0x70);
