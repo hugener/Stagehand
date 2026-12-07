@@ -11,7 +11,7 @@ use stagehand_laser_pointer::LaserPointerSettings;
 use stagehand_platform::rights::{self, Elevation};
 use stagehand_platform::shell::{self, TaskbarWatch};
 use stagehand_platform::shortcut_recorder::{self, Recorder};
-use stagehand_platform::{autostart, package, paths};
+use stagehand_platform::{autostart, package, paths, update};
 use stagehand_presenter_window::PresenterWindowSettings;
 use stagehand_taskbar_switch::TaskbarSwitchSettings;
 
@@ -109,6 +109,10 @@ fn sign_in_rights(run_as_administrator: bool) -> autostart::Rights {
         autostart::Rights::Ordinary
     }
 }
+
+/// Where a copy that cannot run as administrator sends people who need it: the website,
+/// whose download is the installer and which says what it can do that this cannot.
+const INSTALLER_PAGE: &str = "https://hugener.github.io/Stagehand/";
 
 /// Whether "Run as administrator" is offered: not to an account without those rights,
 /// and not from a package, unless it is one that may ask for them.
@@ -337,6 +341,12 @@ impl App {
         window.set_start_at_login(autostart::is_enabled());
         window.set_can_run_as_administrator(can_run_as_administrator());
         window.set_run_as_administrator(self.settings.borrow().run_as_administrator());
+        window.set_administrator_elsewhere(package::is_packaged() && !package::may_elevate());
+        window.on_get_installer_clicked(|| {
+            if let Err(error) = update::open_in_browser(INSTALLER_PAGE) {
+                log::error!("could not open {INSTALLER_PAGE}: {error}");
+            }
+        });
         window.set_plugins(self.plugin_entries());
 
         window.set_can_check_for_updates(updates::applies());

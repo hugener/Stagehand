@@ -1002,6 +1002,9 @@ export component SettingsWindow inherits Window {
     // Whether running as administrator is on offer at all.
     in property <bool> can-run-as-administrator;
     in property <bool> run-as-administrator;
+    // Whether this is a copy that can never run as administrator, as the one from the
+    // Store, which then says where to get one that can.
+    in property <bool> administrator-elsewhere;
     // Whether this copy looks for updates at all: one from the Store does not.
     in property <bool> can-check-for-updates;
     in property <bool> check-for-updates;
@@ -1011,6 +1014,7 @@ export component SettingsWindow inherits Window {
 
     callback start-at-login-toggled(enabled: bool);
     callback run-as-administrator-toggled(enabled: bool);
+    callback get-installer-clicked();
     callback check-for-updates-toggled(enabled: bool);
     callback update-action-clicked();
     callback plugin-toggled(id: string, enabled: bool);
@@ -1156,6 +1160,18 @@ export component SettingsWindow inherits Window {
                         checked: root.run-as-administrator;
                         toggled(checked) => {
                             root.run-as-administrator-toggled(checked);
+                        }
+                    }
+
+                    if root.administrator-elsewhere: SettingRow {
+                        title: "Drawing over apps run as administrator";
+                        description: "Windows keeps the mouse and the pen over apps run as administrator, such as Task Manager, from this version of Stagehand, so the laser cannot draw over them. The version from the installer on Stagehand's website can run as administrator and draw there too.";
+
+                        SubtleButton {
+                            text: "Get the installer";
+                            clicked => {
+                                root.get-installer-clicked();
+                            }
                         }
                     }
 
