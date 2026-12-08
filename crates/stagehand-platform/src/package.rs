@@ -37,10 +37,10 @@ pub fn started_at_sign_in() -> bool {
 }
 
 /// Whether this runs from a package that may ask for an administrator's rights: one
-/// whose manifest declares the `allowElevation` capability. The Store turned that down
-/// for Stagehand, so its package does not, and leaves running as administrator and the
-/// task that starts it so at sign-in alone. A package built with
-/// `build-msix.ps1 -AllowElevation` does.
+/// whose manifest declares the `allowElevation` capability, as one built with
+/// `build-msix.ps1 -AllowElevation` does. A package that does not leaves running as
+/// administrator and the task that starts it so at sign-in alone. The Store certifies
+/// the capability for each submission, so its package may come either way.
 pub fn may_elevate() -> bool {
     static DECLARED: OnceLock<bool> = OnceLock::new();
     is_packaged()

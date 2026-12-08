@@ -46,8 +46,9 @@
 .PARAMETER AllowElevation
     Declare the restricted capability allowElevation and a command to start the package
     by, which makes Stagehand offer "Run as administrator" from the package. The Store
-    turned the capability down for Stagehand, so this is not for a Store release; it is
-    for a package installed some other way, as by build-elevation-test.ps1.
+    decides on the capability when it certifies a submission, so a Store release may
+    declare it, as the release workflow does unless told not to. A package installed
+    some other way, as by build-elevation-test.ps1, can declare it too.
 
 .EXAMPLE
     packaging\build-msix.ps1 -Register

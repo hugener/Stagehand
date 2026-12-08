@@ -61,11 +61,13 @@ under `%LOCALAPPDATA%\Packages`, unless a copy outside a package made the folder
 first, which the package then shares. The first time a window is shared, Windows asks
 whether Stagehand may capture without its yellow outline.
 
-"Run as administrator" is not offered from the Store package. It takes the restricted
-capability `allowElevation`, which the Store turned down for Stagehand in December 2026;
-the installer from the GitHub release has it. A package can be built that declares the
-capability, with `build-msix.ps1 -AllowElevation`, and Stagehand then offers the setting
-from the package too: it starts at sign-in from a scheduled task named
+"Run as administrator" takes the restricted capability `allowElevation` in a package,
+which `build-msix.ps1 -AllowElevation` declares. The Store decides on it when it
+certifies each submission, from the package and the justification given with it. The
+release workflow declares it unless
+`ALLOW_ELEVATION` at its top says `'false'`, and Stagehand from a package without it
+does not offer the setting, but says where to get the installer, which always has it.
+From a package that declares it, Stagehand starts at sign-in from a scheduled task named
 `Stagehand at sign-in for <user> (<package family name>)`, with the package's own
 startup task on behind it, which asks once and repairs the task after an update.
 `packaging\build-elevation-test.ps1` builds such a package signed with a test

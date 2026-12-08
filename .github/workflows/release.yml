@@ -31,6 +31,12 @@ env:
   IDENTITY_NAME: Sundews.Stagehand
   PUBLISHER: CN=926D3F4B-A7C1-43CE-8671-261FB58F0956
   PUBLISHER_DISPLAY_NAME: Sundews
+  # Whether the Store package declares the restricted capability allowElevation, which
+  # lets Stagehand from the Store run as administrator and so draw over programs that
+  # do. Certification decides on it for each submission, from the package and the
+  # justification given with it; if it is turned down, set this to 'false' and release
+  # again, and the package leaves the capability out.
+  ALLOW_ELEVATION: 'true'
 
 jobs:
   build:
@@ -85,6 +91,7 @@ jobs:
           -IdentityName $env:IDENTITY_NAME
           -Publisher $env:PUBLISHER
           -PublisherDisplayName $env:PUBLISHER_DISPLAY_NAME
+          -AllowElevation:($env:ALLOW_ELEVATION -eq 'true')
 
       # The installer, which puts the program under Program Files. Not signed either,
       # so Windows warns about an unknown publisher when it is run.
