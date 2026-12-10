@@ -25,15 +25,15 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CHILDID_SELF, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-    EVENT_SYSTEM_FOREGROUND, GetMessageW, HWND_MESSAGE, KillTimer, MSG, OBJID_WINDOW, PostMessageW,
-    PostQuitMessage, RegisterClassExW, SetTimer, TranslateMessage, UnregisterClassW,
-    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_DESTROY, WM_HOTKEY, WM_TIMER,
-    WNDCLASSEXW,
+    EVENT_SYSTEM_FOREGROUND, GetLastActivePopup, GetMessageW, HWND_MESSAGE, KillTimer, MSG,
+    OBJID_WINDOW, PostMessageW, PostQuitMessage, RegisterClassExW, SetForegroundWindow, SetTimer,
+    TranslateMessage, UnregisterClassW, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
+    WM_DESTROY, WM_HOTKEY, WM_TIMER, WNDCLASSEXW,
 };
 use windows::core::{PCWSTR, w};
 
 use super::border::{self, Border};
-use super::mirror::{self, Mirror, WM_MIRROR_CLOSED};
+use super::mirror::{self, Mirror, WM_MIRROR_ACTIVATED, WM_MIRROR_CLOSED};
 use super::target;
 use crate::settings::PresenterWindowSettings;
 
@@ -339,6 +339,10 @@ unsafe extern "system" fn window_procedure(
             with_presenter(Presenter::stop_sharing);
             LRESULT(0)
         }
+        WM_MIRROR_ACTIVATED => {
+            with_presenter(Presenter::show_shared_window);
+            LRESULT(0)
+        }
         WM_APPLY_SETTINGS => {
             with_presenter(Presenter::process_pending_settings);
             LRESULT(0)
@@ -517,6 +521,36 @@ impl Presenter {
         // SAFETY: stops the timer started in `share_previous_window`.
         let _ = unsafe { KillTimer(Some(self.window), PICK_TIMER_ID) };
         self.share(picked);
+    }
+
+    /// Brings the shared window to the front in place of the presenter window, which
+    /// was brought there and shows nothing on screen. Stagehand is in front at this
+    /// moment, which is what lets it hand that on.
+    fn show_shared_window(&mut self) {
+        let Some(mirror) = &self.mirror else { return };
+        // Back to the end of the window order, or the next Alt+Tab from the shared
+        // window would land on the presenter window and come straight back.
+        mirror.send_to_back();
+        let target = mirror.target();
+        // Windows also brings the presenter window forward by itself when the shared
+        // window is minimised or closed, which leaves nothing to hand on to: the
+        // window is not to be brought back against the user, and a closed one ends
+        // sharing on the next frame.
+        if !target::is_on_screen(target) {
+            return;
+        }
+        // A dialog the shared window has open takes the keyboard in its place, as it
+        // would from the taskbar.
+        // SAFETY: only looks up and brings forward another window.
+        let brought = unsafe { SetForegroundWindow(GetLastActivePopup(target)) }.as_bool();
+        if !brought {
+            log::warn!(
+                "could not bring the shared window to the front in place of the presenter window"
+            );
+        }
+        // Shown again with its name, as when sharing is asked for, which is most
+        // likely what the user wanted to see.
+        self.notice_until_ms = now_ms() + NOTICE_MS;
     }
 
     /// Does nothing when nothing is shared, so the shortcut is harmless at any time.

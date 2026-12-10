@@ -111,6 +111,20 @@ fn class_name(window: HWND) -> String {
     String::from_utf16_lossy(&buffer[..copied.max(0) as usize])
 }
 
+/// A window as the log names it: by its class only, because its title may say
+/// anything about another program. The special places in the window order that are
+/// not windows are named as such.
+pub fn describe(window: HWND) -> String {
+    match window.0 as isize {
+        0 => return "the front".to_owned(),
+        1 => return "the back".to_owned(),
+        -1 => return "the front of the always-on-top windows".to_owned(),
+        -2 => return "the front of the ordinary windows".to_owned(),
+        _ => {}
+    }
+    format!("a window of class {}", class_name(window))
+}
+
 pub fn is_own_window(window: HWND) -> bool {
     let mut process = 0u32;
     // SAFETY: `process` is a valid place for the process id.
@@ -155,6 +169,13 @@ pub fn under_pointer_or_foreground() -> Option<HWND> {
     under
         .filter(|window| is_presentable(*window))
         .or_else(foreground)
+}
+
+/// Whether `window` is anywhere in front of `target` in the window order, shown or not.
+pub fn is_in_front_of(window: HWND, target: HWND) -> bool {
+    // SAFETY: walking the window order copes with windows that have gone away.
+    let previous = |window: HWND| unsafe { GetWindow(window, GW_HWNDPREV) }.ok();
+    std::iter::successors(previous(target), move |window| previous(*window)).any(|w| w == window)
 }
 
 /// The windows in front of `window` that show on screen, nearest first.

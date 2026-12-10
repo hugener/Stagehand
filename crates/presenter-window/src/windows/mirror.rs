@@ -52,10 +52,10 @@ use windows::Win32::System::WinRT::Direct3D11::{
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetSystemMetrics,
-    GetWindowLongPtrW, LoadIconW, PostMessageW, RegisterClassExW, SM_CXVIRTUALSCREEN,
+    GetWindowLongPtrW, HWND_BOTTOM, LoadIconW, PostMessageW, RegisterClassExW, SM_CXVIRTUALSCREEN,
     SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, UnregisterClassW,
-    WM_CLOSE, WNDCLASSEXW, WS_EX_APPWINDOW, WS_POPUP,
+    SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
+    UnregisterClassW, WA_INACTIVE, WM_ACTIVATE, WM_CLOSE, WNDCLASSEXW, WS_EX_APPWINDOW, WS_POPUP,
 };
 use windows::core::{HSTRING, Interface, PCWSTR, Result, w};
 use windows_numerics::Vector2;
@@ -109,6 +109,22 @@ pub fn unregister_class(instance: HINSTANCE) {
 
 /// The message a mirror posts to the window it was given when the user closes it.
 pub const WM_MIRROR_CLOSED: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 20;
+/// The message a mirror posts to the window it was given when it has been brought to
+/// the front, as by its button in the taskbar.
+pub const WM_MIRROR_ACTIVATED: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 21;
+
+/// Tells the window `Mirror::start` was given about something the user did to the
+/// mirror.
+fn tell_owner(window: HWND, message: u32) {
+    // SAFETY: the value was stored by `Mirror::start` and is a window handle; posting to
+    // a handle that is no longer a window only fails.
+    unsafe {
+        let owner = HWND(GetWindowLongPtrW(window, GWLP_USERDATA) as *mut c_void);
+        if !owner.is_invalid() {
+            let _ = PostMessageW(Some(owner), message, WPARAM(0), LPARAM(0));
+        }
+    }
+}
 
 unsafe extern "system" fn window_procedure(
     window: HWND,
@@ -116,18 +132,19 @@ unsafe extern "system" fn window_procedure(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    // The mirror is listed in the taskbar and in Alt+Tab, so it can be brought to the
+    // front, where it would take the keyboard from the shared window while showing
+    // nothing on screen: the window seems to stop answering. Being brought to the front
+    // means showing the shared window, so that is what is done instead.
+    if message == WM_ACTIVATE && (wparam.0 & 0xFFFF) as u32 != WA_INACTIVE {
+        tell_owner(window, WM_MIRROR_ACTIVATED);
+    }
     if message == WM_CLOSE {
         // The mirror is listed in the taskbar, so the shell offers to close it, and
         // ignoring that would make the option look broken. It is not destroyed here:
         // whoever owns it has a capture and a border to wind down with it, so the
         // request is handed over and sharing stops the same way the shortcut stops it.
-        // SAFETY: the value was stored by `Mirror::start` and is a window handle.
-        unsafe {
-            let owner = HWND(GetWindowLongPtrW(window, GWLP_USERDATA) as *mut c_void);
-            if !owner.is_invalid() {
-                let _ = PostMessageW(Some(owner), WM_MIRROR_CLOSED, WPARAM(0), LPARAM(0));
-            }
-        }
+        tell_owner(window, WM_MIRROR_CLOSED);
         return LRESULT(0);
     }
     // SAFETY: the arguments are passed on exactly as Windows supplied them.
@@ -286,7 +303,26 @@ impl Mirror {
         // Without taking the focus: the presenter is working in another window.
         // SAFETY: the window belongs to this thread.
         let _ = unsafe { ShowWindow(window, SW_SHOWNOACTIVATE) };
+        mirror.send_to_back();
         Ok(mirror)
+    }
+
+    /// Puts the mirror at the end of the window order. It shows nothing on screen, so
+    /// it must not be what Windows activates when the window in front is minimised or
+    /// closed, nor what Alt+Tab offers first.
+    pub fn send_to_back(&self) {
+        // SAFETY: the window belongs to this thread.
+        let _ = unsafe {
+            SetWindowPos(
+                self.window,
+                Some(HWND_BOTTOM),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            )
+        };
     }
 
     pub fn target(&self) -> HWND {

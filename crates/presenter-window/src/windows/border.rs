@@ -18,7 +18,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GWL_EXSTYLE, GetClientRect, GetWindowLongPtrW,
-    HWND_TOP, HWND_TOPMOST, LWA_ALPHA, RegisterClassExW, SW_HIDE, SW_SHOWNOACTIVATE,
+    HWND_NOTOPMOST, HWND_TOPMOST, LWA_ALPHA, RegisterClassExW, SW_HIDE, SW_SHOWNOACTIVATE,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes, SetWindowPos,
     ShowWindow, UnregisterClassW, WM_ERASEBKGND, WM_PAINT, WNDCLASSEXW, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
@@ -142,6 +142,8 @@ pub struct Border {
     rect: Option<RECT>,
     label: Option<String>,
     last_z_order_ms: u64,
+    // The outline was last found not to be in front of the mirrored window.
+    misplaced: bool,
 }
 
 impl Border {
@@ -176,6 +178,7 @@ impl Border {
             rect: None,
             label: None,
             last_z_order_ms: 0,
+            misplaced: false,
         })
     }
 
@@ -315,31 +318,50 @@ impl Border {
     /// window is. It is therefore kept in that window's own place in the window order,
     /// not on top of everything.
     fn place_in_front_of(&mut self, target: HWND) {
+        let target_topmost = is_topmost(target);
         // Looked up in the window order itself every time, not remembered: the target
         // is raised above the outline whenever the user clicks it, without anything
         // else around it changing.
-        let above = target::windows_above(target)
-            .map(|window| (window, window == self.window, target::is_own_window(window)));
-        let after = match neighbour(above) {
+        let above = target::windows_above(target).map(|window| Above {
+            window,
+            is_outline: window == self.window,
+            is_own: target::is_own_window(window),
+            is_topmost: is_topmost(window),
+        });
+        let after = match neighbour(above, target_topmost) {
             // Asking for the same place again on a timer makes the outline blink.
-            Neighbour::Outline => return,
+            Neighbour::Outline => {
+                self.check_placement(target, None);
+                return;
+            }
             Neighbour::Window(window) => window,
-            // With nothing in front of it the target is at the front of its band,
-            // which is the topmost one for a window that is always on top.
+            // With nothing in its own band in front of it, the target is at the front
+            // of that band.
+            Neighbour::Nothing if target_topmost => HWND_TOPMOST,
+            // The front of the ordinary windows. Windows does not let a program that is
+            // not in front put a window there by asking for the front: it says yes and
+            // leaves the window where it was, behind the target. It does let it make a
+            // window always on top, and then take that away again, which leaves the
+            // window in front of every ordinary one.
             Neighbour::Nothing => {
-                // SAFETY: only reads the style of another window.
-                let style = unsafe { GetWindowLongPtrW(target, GWL_EXSTYLE) };
-                if style & WS_EX_TOPMOST.0 as isize != 0 {
-                    HWND_TOPMOST
-                } else {
-                    HWND_TOP
+                if !is_topmost(self.window) {
+                    // A refusal shows below, where the outline is not in front.
+                    let _ = self.set_place(HWND_TOPMOST);
                 }
+                HWND_NOTOPMOST
             }
         };
         // A window is placed behind the one it is given, so the outline goes behind
         // whatever is right in front of the target.
+        let placed = self.set_place(after);
+        self.check_placement(target, Some((after, placed)));
+    }
+
+    /// Moves the outline in the window order, behind `after` or to one of the special
+    /// places, without moving it on screen.
+    fn set_place(&self, after: HWND) -> Result<()> {
         // SAFETY: the window belongs to this thread.
-        let _ = unsafe {
+        unsafe {
             SetWindowPos(
                 self.window,
                 Some(after),
@@ -349,8 +371,50 @@ impl Border {
                 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             )
-        };
+        }
     }
+
+    /// Says in the log when the outline did not end up in front of the mirrored
+    /// window, and when it did again. `placing` is where it was just asked to go and
+    /// what Windows said, if it was moved. Only changes are logged: this runs on a timer.
+    fn check_placement(&mut self, target: HWND, placing: Option<(HWND, Result<()>)>) {
+        // Looked for whether it shows or not: the first time, it is placed before it
+        // is shown.
+        let in_front = target::is_in_front_of(self.window, target);
+        if in_front == !self.misplaced {
+            return;
+        }
+        self.misplaced = !in_front;
+        if in_front {
+            log::info!("the presenter window's outline is in front of the shared window again");
+        } else if let Some((after, placed)) = placing {
+            log::warn!(
+                "the presenter window's outline did not go in front of the shared window \
+                 (placed behind {}, {placed:?}, the shared window {})",
+                target::describe(after),
+                if is_topmost(target) {
+                    "always on top"
+                } else {
+                    "not always on top"
+                },
+            );
+        }
+    }
+}
+
+fn is_topmost(window: HWND) -> bool {
+    // SAFETY: only reads the style of a window, which copes with a stale handle.
+    let style = unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) };
+    style & WS_EX_TOPMOST.0 as isize != 0
+}
+
+/// A window in front of the mirrored one, as `neighbour` needs to know it.
+struct Above<W> {
+    window: W,
+    is_outline: bool,
+    /// One of Stagehand's own.
+    is_own: bool,
+    is_topmost: bool,
 }
 
 /// What is right in front of the mirrored window.
@@ -359,22 +423,28 @@ enum Neighbour<W> {
     /// The outline, which is then where it belongs.
     Outline,
     Window(W),
+    /// Nothing of the target's own band: the target is at the front of it.
     Nothing,
 }
 
 /// Finds what is right in front of the mirrored window. `above` is the windows that
-/// show on screen in front of it, nearest first, each with whether it is the outline
-/// and whether it is one of Stagehand's own. The other windows of Stagehand's own are
-/// looked past: the laser's overlay is above everything and covers nothing.
-fn neighbour<W>(above: impl IntoIterator<Item = (W, bool, bool)>) -> Neighbour<W> {
+/// show on screen in front of it, nearest first. The other windows of Stagehand's own
+/// are looked past: the laser's overlay is above everything and covers nothing.
+///
+/// Only the target's own band counts. A window that is not always on top is behind
+/// every one that is, so what is in front of it in the always-on-top band, such as the
+/// taskbar, is not right in front of it, and the outline is not where it belongs if it
+/// is in that band itself.
+fn neighbour<W>(above: impl IntoIterator<Item = Above<W>>, target_topmost: bool) -> Neighbour<W> {
     above
         .into_iter()
-        .find(|&(_, is_outline, is_own)| is_outline || !is_own)
-        .map_or(Neighbour::Nothing, |(window, is_outline, _)| {
-            if is_outline {
+        .find(|above| above.is_outline || !above.is_own)
+        .filter(|above| above.is_topmost == target_topmost)
+        .map_or(Neighbour::Nothing, |above| {
+            if above.is_outline {
                 Neighbour::Outline
             } else {
-                Neighbour::Window(window)
+                Neighbour::Window(above.window)
             }
         })
 }
@@ -397,35 +467,86 @@ impl Drop for Border {
 mod tests {
     use super::*;
 
-    const OUTLINE: (&str, bool, bool) = ("outline", true, true);
+    fn window(name: &'static str) -> Above<&'static str> {
+        Above {
+            window: name,
+            is_outline: false,
+            is_own: false,
+            is_topmost: false,
+        }
+    }
+    fn own(name: &'static str) -> Above<&'static str> {
+        Above {
+            is_own: true,
+            ..window(name)
+        }
+    }
+    fn topmost(above: Above<&'static str>) -> Above<&'static str> {
+        Above {
+            is_topmost: true,
+            ..above
+        }
+    }
+    fn outline() -> Above<&'static str> {
+        Above {
+            is_outline: true,
+            ..own("outline")
+        }
+    }
 
     #[test]
     fn an_outline_right_in_front_stays_where_it_is() {
-        let above = [OUTLINE, ("editor", false, false)];
+        let above = [outline(), window("editor")];
 
-        assert_eq!(neighbour(above), Neighbour::Outline);
+        assert_eq!(neighbour(above, false), Neighbour::Outline);
     }
 
     #[test]
     fn an_outline_the_window_was_raised_above_is_put_back() {
         // The user clicked the shared window: it is now in front of its own outline,
         // and nothing shows in front of it any more.
-        assert_eq!(neighbour::<&str>([]), Neighbour::Nothing);
+        assert_eq!(neighbour::<&str>([], false), Neighbour::Nothing);
 
         // The same, with another window still in front of both.
-        let above = [("call", false, false), OUTLINE];
-        assert_eq!(neighbour(above), Neighbour::Window("call"));
+        let above = [window("call"), outline()];
+        assert_eq!(neighbour(above, false), Neighbour::Window("call"));
     }
 
     #[test]
     fn the_other_windows_of_stagehand_are_looked_past() {
-        let above = [("laser overlay", false, true), OUTLINE];
-        assert_eq!(neighbour(above), Neighbour::Outline);
+        let above = [topmost(own("laser overlay")), outline()];
+        assert_eq!(neighbour(above, false), Neighbour::Outline);
 
-        let above = [("laser overlay", false, true), ("call", false, false)];
-        assert_eq!(neighbour(above), Neighbour::Window("call"));
+        let above = [own("mirror"), window("call")];
+        assert_eq!(neighbour(above, false), Neighbour::Window("call"));
 
-        let above = [("laser overlay", false, true)];
-        assert_eq!(neighbour(above), Neighbour::Nothing);
+        let above = [topmost(own("laser overlay"))];
+        assert_eq!(neighbour(above, false), Neighbour::Nothing);
+    }
+
+    #[test]
+    fn the_always_on_top_band_is_not_in_front_of_an_ordinary_window() {
+        // The shared window is the front one of the ordinary windows: only the taskbar
+        // is in front of it, and the outline must not go behind that, which would make
+        // it always on top too.
+        let above = [topmost(window("taskbar"))];
+        assert_eq!(neighbour(above, false), Neighbour::Nothing);
+
+        // An outline that became always on top is not where it belongs, even right in
+        // front of the window.
+        let above = [topmost(outline()), topmost(window("taskbar"))];
+        assert_eq!(neighbour(above, false), Neighbour::Nothing);
+    }
+
+    #[test]
+    fn an_always_on_top_window_keeps_its_outline_in_its_own_band() {
+        let above = [topmost(window("taskbar"))];
+        assert_eq!(neighbour(above, true), Neighbour::Window("taskbar"));
+
+        let above = [topmost(outline()), topmost(window("taskbar"))];
+        assert_eq!(neighbour(above, true), Neighbour::Outline);
+
+        // Its outline fell out of the band, behind it.
+        assert_eq!(neighbour::<&str>([], true), Neighbour::Nothing);
     }
 }
